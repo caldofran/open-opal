@@ -8,11 +8,11 @@ Start with the existing application. Preserve Swift and SwiftUI, the C++ boundar
 
 | Option | Benefit | Limitation and next check |
 |---|---|---|
-| Stock USB video through AVFoundation | Standard recovery path and integrated audio. | Some physical controls are missing. Feed an explicit UVC input into the existing renderer and verify capability gating. |
-| Stock video plus USB-specific controls | Could expose additional sensor controls while keeping audio. | macOS owns the video interface. Investigate only for an essential gap. Avoid private vendor services. |
+| Stock USB video through AVFoundation | Standard recovery path and integrated audio. | AVFoundation reports a subset of controls. Verify physical effects and audio continuity in isolation before integrating the renderer. |
+| Stock video plus USB-specific controls | Could expose additional sensor controls while keeping audio. | Prioritize documented UVC capabilities alongside AVFoundation. Record macOS access limits and avoid private vendor services. |
 | Existing DepthAI bridge | Direct sensor control and an existing virtual camera. | Changes USB mode. The tested C1 lost its microphone and needed about 13–14 s to return to stock mode. Verify the cable and sleep paths before selecting the default. |
 
-The fork direction is decided. The default capture and audio policy remain open in [F0-07](https://github.com/caldofran/open-opal/issues/7). When integrated audio is mandatory, prefer a working stock path. Never silently replace a microphone. A missing grant is not a reason to switch paths.
+Follow the [Composer interoperability protocol](interoperability.md) first. Continuous physical C1 audio is required for daily use. [F0-07](https://github.com/caldofran/open-opal/issues/7) depends on the independent stock prototype and separate DepthAI recovery evidence. Keep any disruptive advanced mode opt-in with a warning. A missing grant cannot trigger a path change or microphone substitution.
 
 ## Functional baseline
 

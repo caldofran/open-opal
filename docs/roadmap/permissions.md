@@ -15,6 +15,8 @@ A previously authorized feature must keep working after reboot or a compatible u
 | Login item | Host enables the launcher only after opt-in. The launcher observes demand. | Allow manual launch. A login helper never asks for media permissions. |
 | Files and models | Import, save or download only after an explicit action. | Respect cancellation and scoped destinations. No blanket disk access. |
 
+For [stock interoperability](interoperability.md), keep the video host's microphone permission undetermined or denied in a test scenario. Verify camera-only operation with zero host audio requests while a separately authorized client or diagnostic observer receives actual C1 samples. Record the requester per dialog. Losing a USB audio interface does not justify requesting access again.
+
 ## State transitions
 
 1. Maintain stable signing requirements, identifiers, capabilities and usage descriptions across releases. Separate development builds from the daily installation. Compare signatures and installed paths before and after updates.

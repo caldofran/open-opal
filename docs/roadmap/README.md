@@ -4,23 +4,24 @@ This fork extends [alii/open-opal](https://github.com/alii/open-opal) on Apple s
 
 [Open issues](https://github.com/caldofran/open-opal/issues?q=is%3Aissue+is%3Aopen+label%3Aplan) · [Milestones](https://github.com/caldofran/open-opal/milestones) · [Technical study](study.md) · [Permission tests](permissions.md) · [Workflow](workflow.md) · [Report template](reports/template.md)
 
-## Where to start
+## First priority: Composer interoperability
 
-1. Reproduce the upstream build and add a synthetic source in [F1-01](https://github.com/caldofran/open-opal/issues/8). This work can start while QA arranges the physical recovery session in [F0-06](https://github.com/caldofran/open-opal/issues/6).
-2. Prepare digital zoom and Face Lock as two reviewable contributions. See the [upstream feature request](https://github.com/alii/open-opal/issues/22). Keep independent fixes to permissions, low light and recovery small enough to test and review individually.
-3. Keep the UVC experiment, signing identity and optional recording work separate from upstream patches. Release readiness depends on the [common tests](reports/F0-04.md) and signed reboot and update checks.
+The daily camera must keep the physical C1 microphone available to the calling app while video starts, changes settings, pauses and stops. Find out which controls work with the original firmware before choosing a default. See the [interoperability protocol](interoperability.md) for measurements and decision criteria.
+
+1. Start the passive stock inventory [#36](https://github.com/caldofran/open-opal/issues/36) and offline component and permission review [#38](https://github.com/caldofran/open-opal/issues/38) independently. Reserve the C1 before hardware work.
+2. Trace audio through Composer transitions [#37](https://github.com/caldofran/open-opal/issues/37), verify physical controls [#39](https://github.com/caldofran/open-opal/issues/39) and prototype independent stock capture [#40](https://github.com/caldofran/open-opal/issues/40). Keep the observer on the same input throughout.
+3. Complete DepthAI recovery [#6](https://github.com/caldofran/open-opal/issues/6) separately. Combine both sets of results in [#7](https://github.com/caldofran/open-opal/issues/7) before integrating capture. Failed or missing microphone evidence blocks daily qualification.
+4. The synthetic build [#8](https://github.com/caldofran/open-opal/issues/8) can proceed in parallel. Keep [digital zoom](https://github.com/caldofran/open-opal/issues/18) and [Face Lock](https://github.com/caldofran/open-opal/issues/19) separate from the capture decision and from each other.
 
 ## Tracking
 
-GitHub issues hold live status, assignees and blockers. The five design sheets below preserve the English task definitions. Stable F-series IDs identify work across revisions. The milestone determines delivery order. The upstream project has a different issue namespace.
+GitHub issues hold live status, assignees and blockers. Stable F-series IDs identify tasks. Follow dependencies and priority across the five milestones. All issue numbers here refer to the fork. The first 35 retain their IDs. The five new M0 investigations precede the capture decision.
 
-The original 34 tasks retain their numbers. The 35th investigates the dark signal observed during testing. The build now depends on the platform and measurement audits. The capture decision gates hardware integration instead of the synthetic build. Zoom and Face Lock move into M1. The first daily build also depends on the low-light investigation.
-
-Run `python3 tools/plan.py --local` for offline link checks, `python3 tools/plan.py` for progress and available work, or `python3 tools/plan.py --brief F1-01` to prepare a handoff. Live queries require GitHub CLI with the blockedBy field and Python 3.9 or later. Each issue contributes one unit of progress.
+Run `python3 tools/plan.py --local` for offline link checks, `python3 tools/plan.py` for progress and available work, or `python3 tools/plan.py --brief F0-10` to prepare a handoff. Live queries require GitHub CLI with the blockedBy field and Python 3.9 or later. Each issue contributes one unit of progress.
 
 ## [M0 · Evidence and capture policy](phases/m0.md)
 
-[Milestone](https://github.com/caldofran/open-opal/milestone/1) · Complete physical recovery tests and decide when to use UVC or DepthAI.
+[Milestone](https://github.com/caldofran/open-opal/milestone/1) · Prioritize Composer interoperability. Verify stock sensor controls and continuous physical C1 audio before choosing a capture policy. Complete DepthAI recovery tests separately.
 
 | ID | Issue | Deliverable |
 |---|---|---|
@@ -30,23 +31,28 @@ Run `python3 tools/plan.py --local` for offline link checks, `python3 tools/plan
 | [F0-04](phases/m0.md#f0-04) | [#4](https://github.com/caldofran/open-opal/issues/4) | Define comparable measurements for paths A through D |
 | [F0-05](phases/m0.md#f0-05) | [#5](https://github.com/caldofran/open-opal/issues/5) | Compare direct UVC and Composer in a local client |
 | [F0-06](phases/m0.md#f0-06) | [#6](https://github.com/caldofran/open-opal/issues/6) | Verify Open Opal output and physical recovery |
-| [F0-07](phases/m0.md#f0-07) | [#7](https://github.com/caldofran/open-opal/issues/7) | Decide capture policy and recovery for the fork |
+| [F0-08](phases/m0.md#f0-08) | [#36](https://github.com/caldofran/open-opal/issues/36) | Inventory stock C1 USB video, audio and sensor controls |
+| [F0-10](phases/m0.md#f0-10) | [#38](https://github.com/caldofran/open-opal/issues/38) | Map Composer components and permission ownership without hardware |
+| [F0-09](phases/m0.md#f0-09) | [#37](https://github.com/caldofran/open-opal/issues/37) | Trace C1 microphone continuity across Composer video changes |
+| [F0-11](phases/m0.md#f0-11) | [#39](https://github.com/caldofran/open-opal/issues/39) | Verify which sensor controls work with stock firmware and live audio |
+| [F0-12](phases/m0.md#f0-12) | [#40](https://github.com/caldofran/open-opal/issues/40) | Prototype stock C1 video and sensor control with uninterrupted microphone input |
+| [F0-07](phases/m0.md#f0-07) | [#7](https://github.com/caldofran/open-opal/issues/7) | Decide capture policy from stock control and microphone evidence |
 
 ## [M1 · Reliable capture and first contributions](phases/m1.md)
 
-[Milestone](https://github.com/caldofran/open-opal/milestone/2) · Reproduce the build, harden permissions, test low light and prepare digital zoom and Face Lock as independent contributions.
+[Milestone](https://github.com/caldofran/open-opal/milestone/2) · Integrate the verified stock path with client-owned microphone access. Qualify permissions, recovery, low light and uninterrupted audio. Keep zoom and Face Lock independent.
 
 | ID | Issue | Deliverable |
 |---|---|---|
 | [F1-01](phases/m1.md#f1-01) | [#8](https://github.com/caldofran/open-opal/issues/8) | Reproduce the upstream build and add a synthetic source |
 | [F1-08](phases/m1.md#f1-08) | [#9](https://github.com/caldofran/open-opal/issues/9) | Serialize permission requests without blocking the interface |
-| [F1-02](phases/m1.md#f1-02) | [#10](https://github.com/caldofran/open-opal/issues/10) | Add a stock UVC path alongside DepthAI |
+| [F1-02](phases/m1.md#f1-02) | [#10](https://github.com/caldofran/open-opal/issues/10) | Integrate stock UVC capture with continuous C1 microphone availability |
 | [F1-03](phases/m1.md#f1-03) | [#11](https://github.com/caldofran/open-opal/issues/11) | Validate fork signing and extension activation |
 | [F1-04](phases/m1.md#f1-04) | [#12](https://github.com/caldofran/open-opal/issues/12) | Separate opening the panel from starting or pausing capture |
-| [F1-05](phases/m1.md#f1-05) | [#13](https://github.com/caldofran/open-opal/issues/13) | Expose only controls supported by the selected path |
-| [F1-06](phases/m1.md#f1-06) | [#14](https://github.com/caldofran/open-opal/issues/14) | Recover safely from interruptions and stale callbacks |
-| [F1-09](phases/m1.md#f1-09) | [#15](https://github.com/caldofran/open-opal/issues/15) | Test signed permissions across three full reboots |
-| [F1-07](phases/m1.md#f1-07) | [#16](https://github.com/caldofran/open-opal/issues/16) | Qualify a stable daily camera build |
+| [F1-05](phases/m1.md#f1-05) | [#13](https://github.com/caldofran/open-opal/issues/13) | Expose verified stock sensor controls and explain mode limits |
+| [F1-06](phases/m1.md#f1-06) | [#14](https://github.com/caldofran/open-opal/issues/14) | Recover video and the physical C1 microphone after interruptions |
+| [F1-09](phases/m1.md#f1-09) | [#15](https://github.com/caldofran/open-opal/issues/15) | Test signed permissions and C1 audio across three full reboots |
+| [F1-07](phases/m1.md#f1-07) | [#16](https://github.com/caldofran/open-opal/issues/16) | Qualify daily video with uninterrupted physical C1 audio |
 | [F2-02](phases/m1.md#f2-02) | [#18](https://github.com/caldofran/open-opal/issues/18) | Add digital zoom, pan and reset |
 | [F2-03](phases/m1.md#f2-03) | [#19](https://github.com/caldofran/open-opal/issues/19) | Add smooth Face Lock framing |
 | [F1-10](phases/m1.md#f1-10) | [#35](https://github.com/caldofran/open-opal/issues/35) | Investigate near-black output under low light |

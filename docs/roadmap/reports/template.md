@@ -16,6 +16,14 @@ Record the contributor role, tested revision, environment class and proposed out
 
 For each induced cycle record the initial state, action, time to fresh picture and audio, stale output, pause, profile, result and restoration. Record skipped cases explicitly.
 
+## Stock microphone and sensor controls
+
+Use the [interoperability protocol](../interoperability.md) for stock trials. Include the control matrix and one row per transition. Separate the video host from the authorized audio observer.
+
+| Action | Same physical input | Rate and channels | Frames and missing samples | Max interval | Signal and resets | Host mic requests | Result |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
+
 ## Permissions
 
 | Case and cycle | Process and resource | Previous and new state | Requests and dialogs | Verified function | Hang or relaunch | Result |
