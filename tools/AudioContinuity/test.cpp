@@ -42,6 +42,25 @@ int main() {
     for (int i = 0; i <= 1000; ++i) startup.receive(block(132 + 10*i, 1536 + 480*i));
     assert(!accepts("closed", "launch", startup.tenSeconds()));
 
+    Startup onset;
+    for (int i = 0; i < 3; ++i)
+        onset.receive({100 + i*11.0, i*512.0, 512, Signal::silent, 512});
+    assert(onset.zeroFrames == 1536 && onset.tones == 0 && !onset.lost);
+    assert(std::isnan(onset.firstTone) && onset.maxInterval == 11);
+    float partial[1024]{};
+    for (int i = 60; i < 512; ++i) partial[2*i+1] = .0001 * sin((i-59) * 2 * M_PI / 48);
+    auto weak = analyze(partial, 512, 133, 1536);
+    assert(weak.signal == Signal::absent && weak.leading == 60 && weak.dominant);
+    onset.receive(weak);
+    onset.receive(block(144, 2048));
+    assert(onset.zeroFrames == 1596 && onset.firstTone == 44 && onset.tones == 1);
+    assert(onset.weak == 1 && !onset.lost);
+    onset.receive({154, 2528, 512, Signal::silent, 512});
+    assert(onset.lost && onset.zeroFrames == 1596);
+    Startup immediate;
+    immediate.receive(block(500, 0));
+    assert(immediate.firstTone == 0 && immediate.zeroFrames == 0 && !immediate.lost);
+
     Timeline trace(0);
     for (int i = 0; i < 1000; ++i) trace.receive(block(10*i, 480*i));
     assert(!trace.tenSeconds());

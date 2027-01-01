@@ -16,7 +16,7 @@ enum class Fault : unsigned {
 };
 
 // Goertzel at 1 kHz, interleaved stereo float at 48 kHz. No retained audio.
-inline Signal checkTone(const float *samples, unsigned frames) {
+inline Signal checkTone(const float *samples, unsigned frames, bool *dominant = nullptr) {
     if (!samples || frames < 192) return Signal::unknown;
     constexpr double coefficient = 1.9828897227476208; // 2 cos(2 pi / 48)
     bool present = false, silent = true;
@@ -32,6 +32,7 @@ inline Signal checkTone(const float *samples, unsigned frames) {
         }
         double power = 2 * (a*a + b*b - coefficient*a*b) / frames;
         silent &= energy == 0;
+        if (dominant && energy > 0 && power >= .25 * energy) *dominant = true;
         present |= power >= frames * 1e-5 && power >= .25 * energy;
     }
     return present ? Signal::tone : silent ? Signal::silent : Signal::absent;
@@ -41,6 +42,43 @@ struct Block {
     double ms, start; // monotonic callback receipt and independent HAL sample position
     unsigned frames;
     Signal signal;
+    unsigned leading = 0;
+    bool dominant = false;
+};
+
+inline Block analyze(const float *samples, unsigned frames, double ms, double start) {
+    Block b{ms, start, frames, Signal::unknown};
+    b.signal = checkTone(samples, frames, &b.dominant);
+    if (b.signal != Signal::unknown) {
+        while (b.leading < frames && samples[2*b.leading] == 0 && samples[2*b.leading+1] == 0)
+            ++b.leading;
+    }
+    return b;
+}
+
+// Closed-app diagnostic only. Never clears a failed row or enables launch.
+struct Startup {
+    double first = NAN, last = NAN, firstTone = NAN, maxInterval = 0;
+    uint64_t zeroFrames = 0;
+    unsigned tones = 0, weak = 0;
+    bool lost = false, leading = true;
+
+    void receive(Block b) {
+        if (std::isnan(first)) first = b.ms;
+        else maxInterval = std::max(maxInterval, b.ms - last);
+        last = b.ms;
+        if (leading) {
+            zeroFrames += b.leading;
+            leading = b.leading == b.frames;
+        }
+        if (b.signal == Signal::tone) {
+            if (!tones) firstTone = b.ms - first;
+            ++tones;
+        } else {
+            if (tones) lost = true;
+            if (b.signal == Signal::absent && b.dominant) ++weak;
+        }
+    }
 };
 
 // One IOProc producer, one control thread. A full queue invalidates the run.

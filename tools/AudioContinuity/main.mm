@@ -32,8 +32,8 @@ static OSStatus receive(AudioDeviceID id, const AudioTimeStamp *, const AudioBuf
         const auto &buffer = data->mBuffers[0];
         unsigned frames = buffer.mDataByteSize / 8;
         double start = time && (time->mFlags & kAudioTimeStampSampleTimeValid) ? time->mSampleTime : NAN;
-        auto signal = checkTone(static_cast<const float *>(buffer.mData), frames);
-        if (!queue.push({ms, start, frames, signal})) alerts |= unsigned(Fault::overflow);
+        if (!queue.push(analyze(static_cast<const float *>(buffer.mData), frames, ms, start)))
+            alerts |= unsigned(Fault::overflow);
     }
     return noErr;
 }
@@ -91,13 +91,16 @@ static bool authorized() {
     return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
 }
 
-static void drain(Timeline &trace) {
+static void drain(Timeline &trace, Startup *startup) {
     Block b;
-    while (queue.pop(b)) trace.receive(b);
+    while (queue.pop(b)) {
+        trace.receive(b);
+        if (startup) startup->receive(b);
+    }
     trace.row.flags |= alerts.load();
 }
 
-static int observe() {
+static int observe(bool diagnostic) {
     Row initial;
     if (!stock.select()) {
         std::cerr << "Cannot isolate one stock USB C1 and HAL input. Stop.\n";
@@ -105,14 +108,17 @@ static int observe() {
     }
     stock.check(initial);
     Session session;
-    Timeline trace(now());
+    Startup startup;
+    double begin = now();
+    Timeline trace(begin);
     if (initial.flags || cancelled || !authorized() || !session.start()) {
         std::cerr << "Preflight or start failed. Stop.\n";
         return 2;
     }
-    std::string phase = "closed";
+    std::string phase = diagnostic ? "startup-only" : "closed";
     bool complete = false;
-    std::cout << "48000 Hz stereo, physical 24-bit PCM, callback float32. Wait for baseline.\n";
+    std::cout << "48000 Hz stereo, physical 24-bit PCM, callback float32. "
+              << (diagnostic ? "Startup only. Keep Composer closed." : "Wait for baseline.") << std::endl;
     double nextCheck = 0;
     bool ready = false;
     while (!cancelled) {
@@ -129,10 +135,20 @@ static int observe() {
             stock.check(trace.row);
             nextCheck = now() + 100;
         }
-        drain(trace);
+        drain(trace, diagnostic ? &startup : nullptr);
         double edge = now();
         auto row = trace.snapshot(edge);
-        if (row.flags || row.outcome() == Outcome::failed) break;
+        if (row.flags || row.missing || row.resets) break;
+        if (diagnostic) {
+            // Initial lack of signal is the measurement. Stop on any subsequent loss.
+            if (startup.lost || status) break;
+            if (edge - begin >= 12000) {
+                complete = true;
+                break;
+            }
+            continue;
+        }
+        if (row.outcome() == Outcome::failed) break;
         if (!ready && trace.tenSeconds() && (phase == "closed" || phase == "tail")) {
             ready = true;
             if (phase == "tail") {
@@ -156,20 +172,29 @@ static int observe() {
     double stopped = now();
     if (authorized()) {
         stock.check(trace.row);
-        drain(trace);
+        drain(trace, diagnostic ? &startup : nullptr);
     }
     else trace.row.note(Fault::uncertain);
     if ((!complete || cancelled) && trace.row.outcome() != Outcome::failed) trace.row.note(Fault::uncertain);
     auto final = trace.snapshot(stopped);
+    if (diagnostic) {
+        std::cout << "first_callback_ms=" << startup.first - begin
+                  << " leading_zero_frames=" << startup.zeroFrames
+                  << " first_tone_from_first_callback_ms=" << startup.firstTone
+                  << " tone_buffers=" << startup.tones << " weak_buffers=" << startup.weak
+                  << " lost_after_tone=" << startup.lost << " callback_max_ms=" << startup.maxInterval
+                  << " stop_tail_ms=" << stopped - startup.last << std::endl;
+    }
     print(phase, final);
     return final.outcome() == Outcome::clean ? 0 : 1;
 }
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 4 || std::string(argv[1]) != "--reserved-c1" || !isatty(STDIN_FILENO) ||
+        bool diagnostic = argc == 2 && std::string(argv[1]) == "--reserved-startup";
+        if (!isatty(STDIN_FILENO) || (!diagnostic && (argc != 4 || std::string(argv[1]) != "--reserved-c1" ||
             !std::set<std::string>{"first", "subsequent", "unknown"}.count(argv[2]) ||
-            !std::set<std::string>{"held", "later", "unknown"}.count(argv[3])) {
+            !std::set<std::string>{"held", "later", "unknown"}.count(argv[3])))) {
             std::cerr << "Requires consent, exclusive reservation and an interactive terminal. See README.\n";
             return 2;
         }
@@ -177,9 +202,9 @@ int main(int argc, char **argv) {
             std::cerr << "No existing microphone authorization. Stop.\n";
             return 2;
         }
-        std::cout << "Video start=" << argv[2] << " input since enumeration=" << argv[3] << std::endl;
+        if (!diagnostic) std::cout << "Video start=" << argv[2] << " input since enumeration=" << argv[3] << std::endl;
         std::signal(SIGINT, [](int) { cancelled = 1; });
         std::signal(SIGTERM, [](int) { cancelled = 1; });
-        return observe();
+        return observe(diagnostic);
     }
 }
