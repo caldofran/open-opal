@@ -5,6 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPTHAI_TAG="v2.30.0"
+DEPTHAI_REV="e0f6b52d048ef7ceac2ecd44deb2e161dbb97699"
 SRC="$ROOT/vendor/depthai-core"
 BUILD="$ROOT/build/depthai"
 PREFIX="$ROOT/vendor/install"
@@ -16,6 +17,17 @@ if [ ! -d "$SRC" ]; then
   echo "==> cloning depthai-core $DEPTHAI_TAG"
   git clone --depth 1 --branch "$DEPTHAI_TAG" --recurse-submodules --shallow-submodules \
     https://github.com/luxonis/depthai-core.git "$SRC"
+fi
+
+# Check both fresh and reused checkouts before touching the local SDK patches.
+if [ "$(git -C "$SRC" rev-parse HEAD)" != "$DEPTHAI_REV" ]; then
+  echo "error: expected depthai-core $DEPTHAI_TAG at $DEPTHAI_REV. Check vendor/depthai-core." >&2
+  exit 1
+fi
+submodules="$(git -C "$SRC" submodule status --recursive)"
+if grep -q '^[+U-]' <<< "$submodules"; then
+  echo "error: SDK submodules differ from the pinned revision or are missing." >&2
+  exit 1
 fi
 
 # zlib's zutil.h contains a 1990s-era branch:
