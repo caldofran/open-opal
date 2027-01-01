@@ -30,6 +30,18 @@ int main() {
     assert(accepts("quit", "tail", false));
     assert(!accepts("tail", "launch", true));
 
+    // Closed baseline regression. Recreate only the aggregate frame and silence
+    // counts with synthetic positions and times. Later tone cannot erase a failure.
+    Timeline startup(0);
+    float zeros[512 * 2]{};
+    for (int i = 0; i < 3; ++i)
+        startup.receive({100 + i * 512.0 / 48, i * 512.0, 512, checkTone(zeros, 512)});
+    assert(startup.row.frames == 1536 && startup.row.silent == 3);
+    assert(startup.row.missing == 0 && startup.row.resets == 0);
+    assert(startup.row.outcome() == Outcome::failed);
+    for (int i = 0; i <= 1000; ++i) startup.receive(block(132 + 10*i, 1536 + 480*i));
+    assert(!accepts("closed", "launch", startup.tenSeconds()));
+
     Timeline trace(0);
     for (int i = 0; i < 1000; ++i) trace.receive(block(10*i, 480*i));
     assert(!trace.tenSeconds());
