@@ -152,6 +152,8 @@ int main() {
     assert(!cold.returned({6, 0, 0, 0, 0}, 100));
     assert(cold.returned({6, 7, 8, 9, 10}, 200) && cold.seen == 100);
     assert(cold.video(false, 220) && cold.video(false, 250));
+    assert(!cold.launch(300));
+    assert(cold.video(false, 10220) && cold.ready());
     assert(cold.launch(11000));
     assert(cold.video(true, 11500) && cold.video(true, 11600));
     assert(cold.starts == 1 && cold.firstRun == 11500);
@@ -159,6 +161,16 @@ int main() {
     FirstStart absent{0};
     assert(!absent.returned({}, 0) && absent.removed);
     assert(absent.returned(pinned, 50) && !absent.invalid);
+    FirstStart pending = absent;
+    assert(pending.unavailable(100) && !pending.ready());
+    assert(pending.video(false, 350) && pending.video(false, 10349));
+    assert(!pending.ready() && pending.video(false, 10350) && pending.ready());
+    assert(!pending.unavailable(10400) && !pending.launch(10400));
+    FirstStart late = absent;
+    assert(!late.video(false, 5050) && !late.ready());
+    FirstStart timeout = absent;
+    assert(timeout.unavailable(5049) && !timeout.unavailable(5050));
+    assert(!timeout.video(false, 5060) && !timeout.ready());
     FirstStart stale{1};
     stale.returned({}, 0);
     assert(!stale.returned(pinned, 1) && stale.invalid);

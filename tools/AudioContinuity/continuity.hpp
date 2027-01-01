@@ -111,7 +111,7 @@ struct FirstStart {
     uint64_t original, current = 0;
     bool removed = false, invalid = false, running = false;
     unsigned idle = 0, starts = 0;
-    double seen = NAN, launched = NAN, firstRun = NAN;
+    double seen = NAN, launched = NAN, firstRun = NAN, firstIdle = NAN, lastIdle = NAN;
 
     bool returned(const USB &ids, double ms) {
         if (!ids[0]) {
@@ -130,15 +130,32 @@ struct FirstStart {
         }
         return !invalid && std::find(ids.begin(), ids.end(), 0) == ids.end();
     }
-    bool video(bool active, double ms) {
-        if (active && std::isnan(launched)) invalid = true;
-        if (active && !running && ++starts == 1) firstRun = ms;
-        running = active;
-        if (!active && std::isnan(launched)) ++idle;
+    bool unavailable(double ms) {
+        // A newly published CMIO object may precede its readable properties.
+        // Never bridge a gap after the first valid check.
+        if (idle || running || !current || ms - seen >= 5000) invalid = true;
         return !invalid;
     }
+    bool video(bool active, double ms) {
+        if (!idle && ms - seen >= 5000) invalid = true;
+        if (active && std::isnan(launched)) invalid = true;
+        if (active && !running) {
+            if (!starts) firstRun = ms;
+            ++starts;
+        }
+        running = active;
+        if (!active && std::isnan(launched)) {
+            if (!idle) firstIdle = ms;
+            lastIdle = ms;
+            ++idle;
+        }
+        return !invalid;
+    }
+    bool ready() const {
+        return !invalid && current && !running && std::isnan(launched) && lastIdle - firstIdle >= 10000;
+    }
     bool launch(double ms) {
-        if (invalid || running || !idle || !current || !std::isnan(launched)) return false;
+        if (!ready() || ms < lastIdle) return false;
         launched = ms;
         return true;
     }

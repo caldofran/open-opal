@@ -204,10 +204,14 @@ static int observe(bool diagnostic, bool cold, bool disconnected) {
             if (cold) {
                 bool active = false;
                 bool previous = first.running;
-                if (!video.id && !video.find()) {
-                    if (now() - begin > 5000) trace.row.note(Fault::uncertain);
-                } else if (!video.read(active) || !first.video(active, now())) {
-                    std::cerr << "Video status unavailable or active before launch. Stop." << std::endl;
+                if ((!video.id && !video.find()) || !video.read(active)) {
+                    video.id = 0;
+                    if (!first.unavailable(now())) {
+                        std::cerr << "Physical video status unavailable. Stop." << std::endl;
+                        trace.row.note(Fault::uncertain);
+                    }
+                } else if (!first.video(active, now())) {
+                    std::cerr << "Physical video active before launch. Stop." << std::endl;
                     trace.row.note(Fault::uncertain);
                 } else if (active != previous || first.idle == 1) {
                     std::cout << "Video running=" << active << " phase=" << phase
@@ -242,7 +246,8 @@ static int observe(bool diagnostic, bool cold, bool disconnected) {
             reported = true;
         }
         if (row.outcome() == Outcome::failed) break;
-        if (!ready && trace.tenSeconds() && (phase == "closed" || phase == "tail")) {
+        if (!ready && trace.tenSeconds() &&
+            ((phase == "closed" && (!cold || first.ready())) || phase == "tail")) {
             ready = true;
             if (phase == "tail") {
                 complete = true;
