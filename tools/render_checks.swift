@@ -519,6 +519,7 @@ struct RenderChecks {
         settings.bokehEnabled = false
         settings.shadowLift = 0
         try checkSyntheticChart(settings: settings)
+        try checkFraming(settings: settings)
         checkNeutralRamp(settings: settings)
         checkOwnedOutput(settings: settings)
         checkAnalysisStorage()

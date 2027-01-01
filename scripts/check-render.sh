@@ -9,6 +9,8 @@ xcrun -sdk macosx metal -mmacosx-version-min=14.0 -c \
     "$ROOT/Sources/OpenOpal/Render/Bokeh.metal" -o "$WORK/Bokeh.air"
 xcrun -sdk macosx metallib "$WORK/Bokeh.air" -o "$WORK/default.metallib"
 xcrun swiftc -swift-version 6 -target arm64-apple-macosx14.0 -parse-as-library \
+    "$ROOT/Sources/OpenOpal/UI/MetalPreview.swift" \
+    "$ROOT/Tests/FramingRenderTests.swift" \
     "$ROOT/Sources/OpenOpal/Render/BokehRenderer.swift" \
     "$ROOT/Sources/OpenOpal/Render/DepthProvider.swift" \
     "$ROOT/Sources/OpenOpal/Render/DepthPro2Provider.swift" \
