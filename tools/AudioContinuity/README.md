@@ -31,6 +31,16 @@ rtk clang++ -std=c++17 -Wall -Wextra -Werror -O2 -fmodules-cache-path=build/audi
 
 Stop at the first failure. Restore selections, setting, profile, manual pause and app state. Confirm stock recovery only within consent and without overriding pause. Record unavailable checks. Release the slot in the issue even after an aborted trial. Never reopen or switch the observer to mask a failure. Keep only sanitized aggregates. Note the video evidence, skipped actions, requester and dialogs separately. A clean row covers only the observed interval. The operator must verify action coverage.
 
+## Separate startup diagnostic with Composer closed
+
+For an explicitly authorized audio-only trial, use the same exclusive reservation, idle check, single C1, existing mic grant, passive metadata and controlled tone prerequisites. Confirm the generator is active before opening the input. Leave video and Composer closed throughout. Run only `rtk bypass ./build/audio/AudioContinuity --reserved-startup`. Any input line stops the diagnostic. Stop the tone and release the slot on exit.
+
+This mode observes initial silence or below-threshold signal for up to 12 seconds. It stops early on loss after tone detection, input or timing faults, or cancellation. It accepts no transition markers. A failed signal check stays failed even if the tone later appears. Never use this mode to precondition a Composer trial.
+
+- `leading_zero_frames` counts consecutive frames with both channels zero from the first sample, including partial buffers. Divide by 48 for milliseconds at 48 kHz. A nonzero sample alone does not establish a tone.
+- `first_callback_ms` includes listener setup. `first_tone_from_first_callback_ms` measures receipt of the first qualifying buffer relative to first receipt. `callback_max_ms` excludes setup and teardown. `stop_tail_ms` measures final receipt to stop. These are host intervals, separate from sample duration.
+- `weak_buffers` counts nonqualifying buffers with at least 25% of a channel’s energy at 1 kHz below the absolute threshold. An unavailable first tone is printed as `nan`.
+
 ## Reading the counters
 
 - Selection requires one stock registry match with the four UAC/UVC interfaces and one USB HAL model match with a single input stream, following [F0-08](../../docs/roadmap/reports/F0-08.md). This assumes a single known C1. There is no serial correlation. The IOProc binds once to that device. The default route is never followed or changed. Registry generations and stream identity stay local. HAL listeners supplement checks roughly every 100 ms and at markers. Polling can miss transient changes. A changed generation fails even with the same name. An ambiguous notification alone leaves continuity unmeasured.

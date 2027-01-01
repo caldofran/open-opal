@@ -61,6 +61,26 @@ int main() {
     immediate.receive(block(500, 0));
     assert(immediate.firstTone == 0 && immediate.zeroFrames == 0 && !immediate.lost);
 
+    // Synthetic 48 kHz trial with the measured aggregate duration of the zero prefix.
+    // The first qualifying buffer contains both zeros and the onset of the tone.
+    Startup delayed;
+    Timeline closed(0);
+    for (unsigned i = 0; i < 1118; ++i) {
+        float samples[1024]{};
+        unsigned start = 512 * i;
+        for (unsigned j = 0; j < 512; ++j) {
+            if (start + j >= 18756)
+                samples[2*j] = .05 * cos((start + j - 18756) * 2 * M_PI / 48);
+        }
+        auto b = analyze(samples, 512, 100 + start / 48.0, start);
+        delayed.receive(b);
+        closed.receive(b);
+    }
+    assert(delayed.zeroFrames == 18756 && delayed.firstTone == 384);
+    assert(delayed.tones == 1082 && !delayed.lost && !delayed.weak);
+    assert(closed.row.frames == 572416 && closed.row.silent == 36 && !closed.row.missing);
+    assert(closed.row.outcome() == Outcome::failed && !closed.tenSeconds());
+
     Timeline trace(0);
     for (int i = 0; i < 1000; ++i) trace.receive(block(10*i, 480*i));
     assert(!trace.tenSeconds());
