@@ -106,17 +106,26 @@ static void drain(Timeline &trace, Startup *startup, Baseline &gate) {
 
 // First wait for removal, then require an explicit arm command while absent.
 // No IOProc exists yet. The single audio open follows confirmed re-enumeration.
-static bool waitForReturn(FirstStart &first) {
+static bool waitForReturn(FirstStart &first, bool disconnected) {
     USB before{};
     VideoMonitor original;
     bool active = false;
-    if (!inventory(before) || std::find(before.begin(), before.end(), 0) != before.end() ||
-        !original.find() || !original.read(active) || active) {
-        std::cerr << "Initial USB or physical video idle check failed. Do not disconnect.\n";
-        return false;
+    if (!inventory(before)) return false;
+    if (disconnected) {
+        // Resume only the passive wait after operator-confirmed removal.
+        // No previous registry ID survives a process restart.
+        if (before[0]) return false;
+        first.removed = true;
+        std::cout << "USB absent. Previous generation comparison unavailable. Wait for arm." << std::endl;
+    } else {
+        if (std::find(before.begin(), before.end(), 0) != before.end() ||
+            !original.find() || !original.read(active) || active) {
+            std::cerr << "Initial USB or physical video idle check failed. Do not disconnect.\n";
+            return false;
+        }
+        first.original = before[0];
+        std::cout << "USB present, physical video idle. Waiting for operator removal." << std::endl;
     }
-    first.original = before[0];
-    std::cout << "USB present, physical video idle. Waiting for operator removal." << std::endl;
     bool armed = false;
     double deadline = now() + 180000;
     while (!cancelled && now() < deadline) {
@@ -124,7 +133,12 @@ static bool waitForReturn(FirstStart &first) {
         int status = poll(&console, 1, 25);
         if (status < 0 || (status && !(console.revents & POLLIN))) return false;
         USB current{};
-        if (!inventory(current)) return false;
+        // Passive snapshots can be incomplete while USB interfaces are torn down
+        // or published. Never infer absence or open an input from an invalid read.
+        if (!inventory(current)) {
+            if (status || first.current) return false;
+            continue;
+        }
         bool wasPresent = !first.removed;
         bool complete = first.returned(current, now());
         if (first.invalid || (first.current && !armed)) return false;
@@ -144,17 +158,17 @@ static bool waitForReturn(FirstStart &first) {
         if (!candidate.select()) continue;
         if (candidate.ids != current) return false;
         stock = candidate;
-        std::cout << "Fresh USB generation. HAL ready after_ms=" << now() - first.seen << std::endl;
+        std::cout << "USB return. HAL ready after_ms=" << now() - first.seen << std::endl;
         return true;
     }
     return false;
 }
 
-static int observe(bool diagnostic, bool cold) {
+static int observe(bool diagnostic, bool cold, bool disconnected) {
     FirstStart first{0};
     VideoMonitor video;
     Row initial;
-    if (cold ? !waitForReturn(first) : !stock.select()) {
+    if (cold ? !waitForReturn(first, disconnected) : !stock.select()) {
         std::cerr << "Cannot isolate one stock USB C1 and HAL input. Stop.\n";
         return 2;
     }
@@ -278,7 +292,8 @@ static int observe(bool diagnostic, bool cold) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         bool diagnostic = argc == 2 && std::string(argv[1]) == "--reserved-startup";
-        bool cold = argc == 2 && std::string(argv[1]) == "--reserved-first";
+        bool disconnected = argc == 2 && std::string(argv[1]) == "--reserved-absent";
+        bool cold = disconnected || (argc == 2 && std::string(argv[1]) == "--reserved-first");
         if (!isatty(STDIN_FILENO) || (!cold && !diagnostic && (argc != 4 || std::string(argv[1]) != "--reserved-c1" ||
             !std::set<std::string>{"first", "subsequent", "unknown"}.count(argv[2]) ||
             !std::set<std::string>{"held", "later", "unknown"}.count(argv[3])))) {
@@ -292,6 +307,6 @@ int main(int argc, char **argv) {
         if (!diagnostic && !cold) std::cout << "Video start=" << argv[2] << " input since enumeration=" << argv[3] << std::endl;
         std::signal(SIGINT, [](int) { cancelled = 1; });
         std::signal(SIGTERM, [](int) { cancelled = 1; });
-        return observe(diagnostic, cold);
+        return observe(diagnostic, cold, disconnected);
     }
 }

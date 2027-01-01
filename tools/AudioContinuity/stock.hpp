@@ -29,8 +29,10 @@ inline bool inventory(USB &ids) {
         CFDictionarySetValue(match, key, n);
         CFRelease(n);
     }
-    io_iterator_t devices;
+    io_iterator_t devices = 0;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &devices)) return false;
+    // IOKit can report a successful empty match without an iterator.
+    if (!devices) return true;
     bool valid = true;
     while (auto device = IOIteratorNext(devices)) {
         io_iterator_t children;

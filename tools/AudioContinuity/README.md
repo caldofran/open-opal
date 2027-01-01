@@ -41,6 +41,8 @@ Only when specifically requested, reserve the C1 after confirming the idle windo
 3. The tool polls for a different USB generation, waits up to ten seconds from detection for one matching audio input, and opens it once. It reports relative times from first USB observation. No audio stream spans deliberate removal. Do not retry if setup fails.
 4. Proceed with the ten-second gate and manual markers above. If video starts before the launch marker, stop. Check that the selected physical device reports running during the trial. A missing transition leaves first start unverified even if the UI indicates activity. Stop, restore and release as above.
 
+If the passive process ended during the coordinated removal **before any input opened**, the operator can keep the C1 unplugged. Within the same reservation, `rtk bypass ./build/audio/AudioContinuity --reserved-absent` verifies absence and resumes at step 2. The old registry ID is unavailable in this case. Report the observed absence and return without claiming a direct generation comparison. Never use this to reopen an input after an audio fault.
+
 The observer reads `kCMIODevicePropertyDeviceIsRunningSomewhere` for the physical C1 model or exact USB name. It creates no video input. Polling begins after audio opens, roughly every 100 ms plus marker checks. Short activity or activity before the first sample may be missed. Report the first observed running edge, the scope of any blind interval and the launch marker separately. These values do not identify a process or prove fresh video.
 
 ## Optional Mac speaker stimulus

@@ -156,6 +156,9 @@ int main() {
     assert(cold.video(true, 11500) && cold.video(true, 11600));
     assert(cold.starts == 1 && cold.firstRun == 11500);
     assert(cold.video(false, 12000) && cold.video(true, 12100) && cold.starts == 2);
+    FirstStart absent{0};
+    assert(!absent.returned({}, 0) && absent.removed);
+    assert(absent.returned(pinned, 50) && !absent.invalid);
     FirstStart stale{1};
     stale.returned({}, 0);
     assert(!stale.returned(pinned, 1) && stale.invalid);
