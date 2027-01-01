@@ -10,11 +10,11 @@ struct OpenOpalApp: App {
 }
 
 @MainActor
-final class AppDelegate: HostApplicationDelegate {
+extension AppDelegate.Host {
     init() {
         let camera = CameraModel()
         let controls = MenuBarPanelController()
-        super.init(launch: camera.launch, setup: {
+        self.init(launch: camera.launch, setup: {
             NSApp.setActivationPolicy(.accessory)
             controls.install(
                 content: NSHostingController(

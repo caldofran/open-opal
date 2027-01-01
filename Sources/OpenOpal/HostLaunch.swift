@@ -24,6 +24,7 @@ final class HostLaunch {
             .camera: DirectUSBIntent(), .cameraExtension: installer
         ])
         installer.onUnavailable = disconnectFeeder
+        installer.onDecisionChanged = { [weak permissions] in permissions?.refresh() }
         installer.onUpdateNeeded = { [weak self] in self?.installExtension(origin: .launch) }
         installer.wantsActivation = { [weak permissions] in
             permissions?.isPending(.cameraExtension) == true
@@ -55,13 +56,13 @@ final class HostLaunch {
         permissions.activate(.cameraExtension, origin: origin) { [weak self] _ in
             guard let self, !self.stopped, !self.permissions.isPaused else { return }
             self.installer.relaunchIfReplaced()
-        } stop: { [weak installer] in installer?.onUnavailable?() }
+        } stop: { [weak installer] in installer?.suspendFeeder() }
     }
 
     func panelDidHide() { permissions.panelDidHide() }
 
     func pollFeeder() {
-        if !stopped && installer.status.canPollFeeder { connectFeeder() }
+        if !stopped && installer.canPollFeeder { connectFeeder() }
     }
 
     func shutdown() {

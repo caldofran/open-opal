@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Only the OS boundary is fake. Drive the same callbacks as the macOS delegate.
 @MainActor
@@ -67,6 +67,12 @@ private final class FakeSystem: ExtensionSystem {
     }
 }
 
+// Only the app target constructs CameraModel and the controls panel.
+@MainActor
+extension AppDelegate.Host {
+    init() { self.init(launch: FakeSystem().host(), setup: {}, teardown: {}) }
+}
+
 @MainActor
 enum HostLaunchTests {
     private static let notification = Notification(name: Notification.Name("Synthetic lifecycle"))
@@ -79,19 +85,26 @@ enum HostLaunchTests {
         await lookup()
         await replacement()
         await recheckDuringDrain()
+        await revalidation()
         await recovery()
         await interrupted()
         print("Host integration passed: launch, feeder, replacement, cancellation, recovery and reopen guard")
     }
 
     private static func startup() async {
+        let delegate = NSApplicationDelegateAdaptor(AppDelegate.self).wrappedValue
+        delegate.applicationDidFinishLaunching(notification)
+        precondition(delegate.startup != nil)
+        await delegate.startup?.value
+        delegate.applicationWillTerminate(notification)
+
         for helper in [false, true] {
             var launcher = CameraLaunchPolicy()
             if helper { precondition(launcher.updateDemand(true)) }
             let system = FakeSystem()
             let host = system.host()
-            let delegate = HostApplicationDelegate(launch: host,
-                setup: { system.events.append("setup") }, teardown: { system.events.append("exit") })
+            let delegate = AppDelegate(host: .init(launch: host,
+                setup: { system.events.append("setup") }, teardown: { system.events.append("exit") }))
             delegate.applicationDidFinishLaunching(notification)
             await delegate.startup?.value
             if helper { launcher.launchCompleted() }
@@ -170,7 +183,7 @@ enum HostLaunchTests {
     private static func replacement() async {
         let system = FakeSystem()
         let host = system.host()
-        let delegate = HostApplicationDelegate(launch: host, setup: {}, teardown: {})
+        let delegate = AppDelegate(host: .init(launch: host, setup: {}, teardown: {}))
         delegate.applicationDidFinishLaunching(notification)
         await delegate.startup?.value
         system.lookups[0].send(old)
@@ -191,10 +204,10 @@ enum HostLaunchTests {
         operation.send(.completed)
         operation.send(.approval)
         precondition(!operation.replace() && host.installer.status == .reopenRequired)
-        precondition(system.reopenArguments.count == 1)
+        precondition(system.reopenArguments.count == 1 && host.permissions.active[.cameraExtension] == nil)
         let next = FakeSystem()
         let reopened = next.host(arguments: system.reopenArguments)
-        let nextDelegate = HostApplicationDelegate(launch: reopened, setup: {}, teardown: {})
+        let nextDelegate = AppDelegate(host: .init(launch: reopened, setup: {}, teardown: {}))
         nextDelegate.applicationDidFinishLaunching(notification)
         await nextDelegate.startup?.value
         next.lookups[0].send(old)
@@ -216,6 +229,60 @@ enum HostLaunchTests {
             precondition(!host.permissions.isPending(.cameraExtension))
             precondition(system.reopenArguments.isEmpty)
         }
+    }
+
+    private static func revalidation() async {
+        for missingBundle in [true, false] {
+            let system = FakeSystem()
+            let host = system.host()
+            await host.startAtLaunch()?.value
+            system.lookups[0].send(old)
+            if missingBundle { system.isIncludedInApp = false }
+            else { system.bundledVersion = ("1", "1") }
+            system.advance()
+            precondition(system.activations.isEmpty && !host.permissions.isPending(.cameraExtension))
+            system.isIncludedInApp = true
+            system.bundledVersion = ("1", "2")
+            host.refreshPermissions()
+            system.lookups.last!.send(old)
+            precondition(system.drain == nil && host.installer.status == .outdated)
+        }
+
+        let system = FakeSystem()
+        let host = system.host()
+        await host.startAtLaunch()?.value
+        system.lookups[0].send(current)
+        precondition(host.permissions.decisions[.cameraExtension] == .authorized)
+        host.refreshPermissions()
+        system.lookups.last!.send(old)
+        host.refreshPermissions()
+        host.pollFeeder()
+        system.lookups.last!.send(.failure("lookup failed"))
+        host.pollFeeder()
+        precondition(!system.events.contains("connect"))
+        host.refreshPermissions()
+        system.lookups.last!.send(current)
+        host.pollFeeder()
+        precondition(system.events.last == "connect" && system.activations.isEmpty)
+
+        let panel = FakeSystem()
+        let visible = panel.host()
+        await visible.startAtLaunch()?.value
+        panel.lookups[0].send(missing)
+        visible.installExtension()
+        precondition(visible.permissions.decisions[.cameraExtension] == .pending)
+        panel.activations[0].send(.completed)
+        visible.pollFeeder()
+        precondition(panel.events.last == "connect" && visible.permissions.active[.cameraExtension] != nil)
+        visible.refreshPermissions()
+        panel.lookups.last!.send(.failure("transient lookup failure"))
+        precondition(visible.permissions.active[.cameraExtension] != nil && panel.events.last != "disconnect")
+        visible.refreshPermissions()
+        panel.lookups.last!.send(missing)
+        visible.pollFeeder()
+        precondition(visible.permissions.active[.cameraExtension] == nil)
+        precondition(panel.events.last == "disconnect" && panel.activations.count == 1)
+        precondition(visible.permissions.active[.camera] != nil)
     }
 
     private static func recovery() async {
@@ -262,7 +329,7 @@ enum HostLaunchTests {
     private static func interrupted() async {
         let stopped = FakeSystem()
         let early = stopped.host()
-        let delegate = HostApplicationDelegate(launch: early, setup: {}, teardown: {})
+        let delegate = AppDelegate(host: .init(launch: early, setup: {}, teardown: {}))
         delegate.applicationDidFinishLaunching(notification)
         delegate.applicationWillTerminate(notification)
         await delegate.startup?.value
@@ -273,7 +340,7 @@ enum HostLaunchTests {
         for submitted in [false, true] {
             let system = FakeSystem()
             let host = system.host()
-            let delegate = HostApplicationDelegate(launch: host, setup: {}, teardown: {})
+            let delegate = AppDelegate(host: .init(launch: host, setup: {}, teardown: {}))
             delegate.applicationDidFinishLaunching(notification)
             await delegate.startup?.value
             system.lookups[0].send(old)

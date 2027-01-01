@@ -133,6 +133,7 @@ final class PermissionCoordinator {
                 outstanding = (resource, intent.id)
                 let id = intent.id
                 provider.request { [weak self] in self?.finished(id) }
+                decisions[resource] = provider.decision
                 continue
             }
             if state == .pending && outstanding?.id == intent.id { continue }

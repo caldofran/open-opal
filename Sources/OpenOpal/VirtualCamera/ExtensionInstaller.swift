@@ -41,14 +41,6 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         case installed
         case failed(String)
 
-        // Preserve independent CMIO discovery if a properties lookup stalls.
-        var canPollFeeder: Bool {
-            switch self {
-            case .unknown, .checking, .installed, .failed: return true
-            case .outdated, .installing, .removing, .needsApproval, .restartRequired, .reopenRequired: return false
-            }
-        }
-
         var decision: PermissionCoordinator.Decision {
             switch self {
             case .installed: return .authorized
@@ -86,6 +78,15 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
     private var launchCheck: LaunchCheck
     private(set) var status: Status = .unknown
 
+    // Initial discovery can proceed without a lookup reply. Once disconnected,
+    // a pending or failed recheck cannot make the old sink usable again.
+    private(set) var canPollFeeder = true
+    func suspendFeeder() {
+        guard canPollFeeder else { return }
+        canPollFeeder = false
+        onUnavailable?()
+    }
+
     private var lookup: (any ExtensionRequest)?
     private var operation: (any ExtensionRequest)?
     private var lookupID: ObjectIdentifier? { lookup.map(ObjectIdentifier.init) }
@@ -95,11 +96,12 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
     private var isReplacing = false
     private var isRemoving = false
     var onUnavailable: (() -> Void)?
+    var onDecisionChanged: (() -> Void)?
     var onUpdateNeeded: (() -> Void)?
     var wantsActivation: () -> Bool = { false }
 
     var decision: PermissionCoordinator.Decision {
-        if status == .unknown && !isIncludedInApp { return .unavailable }
+        if status.decision.canRequest && !isIncludedInApp { return .unavailable }
         return status.decision
     }
 
@@ -125,7 +127,9 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         let replacing = status == .outdated
         status = .installing
         operation = request
+        suspendFeeder()
         if replacing {
+            let target = system.bundledVersion
             waitingForDrain = true
             system.afterFeederDrain { [weak self] in
                 guard let self, self.operation === request, self.waitingForDrain else { return }
@@ -134,11 +138,15 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
                     self.finish(.outdated)
                     return
                 }
+                guard self.isIncludedInApp, let target, let current = self.system.bundledVersion,
+                      current == target else {
+                    self.finish(.failed("The bundled extension changed. Check again before updating."))
+                    return
+                }
                 self.isReplacing = true
                 request.submit(to: self)
             }
         } else {
-            onUnavailable?()
             request.submit(to: self)
         }
     }
@@ -149,7 +157,7 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         launchCheck.endLaunch()
         isRemoving = true
         status = .removing
-        onUnavailable?()
+        suspendFeeder()
         operation = request
         request.submit(to: self)
     }
@@ -179,13 +187,17 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         operation = nil
         lookup = nil
         status = result
-        if removed || !result.canPollFeeder { onUnavailable?() }
+        if result == .installed && !replaced { canPollFeeder = true }
+        if removed || result == .outdated || result == .needsApproval { suspendFeeder() }
         let finished = completion
         completion = nil
         finished?()
         // An abandoned intent or manual pause suppresses automatic relaunch.
         if replaced { status = .reopenRequired }
         isReplacing = false
+        // Passive lookups have no request completion. A replacement also
+        // changes state after delivering its successful completion.
+        if finished == nil || replaced { onDecisionChanged?() }
     }
 
     enum Event {
@@ -207,7 +219,8 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         guard lookupID == id else { return false }
         lookup = nil
         launchCheck.endLaunch()
-        return operation == nil || waitingForDrain
+        // An inconclusive foreground lookup is not a revocation.
+        return status != .installed && (operation == nil || waitingForDrain)
     }
 
     func receive(_ event: Event, from id: ObjectIdentifier) {
