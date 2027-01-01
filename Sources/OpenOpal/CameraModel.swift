@@ -182,10 +182,12 @@ final class CameraModel {
             if self.faceGate.tryBegin(every: 0.5) {
                 let sample = FrameBox(buffer: pixelBuffer)
                 Task.detached(priority: .utility) {
-                    let face = FaceLightSampler.sample(sample.buffer)
+                    let crop = await MainActor.run { self.settings.framing.crop }
+                    let face = FaceLightSampler.sample(sample.buffer, crop: crop)
                     await MainActor.run {
                         self.faceGate.end()
                         guard self.captureGeneration == generation, self.device.state.isLive else { return }
+                        guard self.settings.framing.crop == crop else { return }
                         self.expose(for: face)
                     }
                 }

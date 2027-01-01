@@ -1,8 +1,17 @@
+import CoreGraphics
 import Foundation
 
 @main
 struct FaceExposureTests {
     static func main() {
+        // Vision uses a bottom-left origin. Ignore the larger face outside the crop.
+        let crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        let boxes = [CGRect(x: 0.1, y: 0, width: 0.4, height: 0.4),
+                     CGRect(x: 0.45, y: 0.625, width: 0.25, height: 0.25)]
+        let skin = FaceLightSampler.skinRegion(boxes, crop: crop)!
+        precondition(skin.minX == 0.5 && abs(skin.midY - 0.25) < 1e-6 && crop.contains(skin))
+        precondition(FaceLightSampler.skinRegion([boxes[0]], crop: crop) == nil)
+
         // A face that answers each step the way the measured one did.
         func run(from dark: Double, bright: Double, seconds: Int, userSteps: Int = 0) -> (FaceExposure, changes: Int) {
             var control = FaceExposure(), now = Date(timeIntervalSince1970: 1_000), changes = 0

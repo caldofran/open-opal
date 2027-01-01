@@ -468,6 +468,21 @@ struct RenderChecks {
         require(sharpPixels == baseline, "This frame's full subject matte must preserve sharp pixels")
         let blurred = await pairedPixels(renderer, input: input, matte: background, settings: settings)
         require(blurred != baseline, "This frame's background matte must blur actual GPU pixels")
+
+        // At 3x, every third output pixel lands exactly on a source pixel center.
+        let original = await pairedPixels(BokehRenderer()!, input: input, matte: background, settings: settings)
+        settings.framing.zoom = 3
+        settings.framing.panX = -1
+        settings.framing.panY = -1
+        let zoomed = await pairedPixels(BokehRenderer()!, input: input, matte: background, settings: settings)
+        require(zoomed != original, "Zoom must affect the blurred image")
+        for y in 0..<60 {
+            for x in 0..<106 {
+                let sample = Int(zoomed[((3 * y + 1) * 320 + 3 * x + 1) * 4])
+                require(abs(sample - Int(original[(y * 320 + x) * 4])) <= 1, "Blur moved relative to crop")
+            }
+        }
+        settings.framing = ManualFraming()
         renderer.resetCaptureState()
         _ = await pairedPixels(renderer, input: input, matte: prior, settings: settings)
         let warm = await pairedPixels(renderer, input: input, matte: current, settings: settings)
@@ -504,6 +519,7 @@ struct RenderChecks {
         settings.bokehEnabled = false
         settings.shadowLift = 0
         try checkSyntheticChart(settings: settings)
+        try checkFraming(settings: settings)
         checkNeutralRamp(settings: settings)
         checkOwnedOutput(settings: settings)
         checkAnalysisStorage()

@@ -26,6 +26,7 @@ struct BokehUniforms {
     int    apertureBlades;  // 0 = circular, 6 = hexagonal
     float  matteStrength;   // how hard the subject matte pins the subject sharp
     int    useDepth;        // 0 = uniform blur behind the subject (mask only)
+    float4 crop;            // normalized origin and size in the input frame
 };
 
 constant float PI = 3.14159265359;
@@ -384,6 +385,8 @@ kernel void composite(texture2d<float, access::sample> sharpTex [[texture(0)]],
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(w, h);
 
+    // Keep analysis and temporal history in full-frame coordinates.
+    uv = u.crop.xy + uv * u.crop.zw;
     float3 sharp = sharpTex.sample(s, uv).rgb;
     float3 blur  = blurTex.sample(s, uv).rgb;
     float  coc   = abs(cocTex.sample(s, uv).r);

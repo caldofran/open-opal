@@ -26,6 +26,7 @@ private let log = Logger(subsystem: "com.openopal", category: "render")
 /// main-actor state. Main takes this snapshot in microseconds; the render
 /// worker gets an immutable copy it can read from any thread.
 struct RenderSettings: Sendable {
+    let crop: CGRect
     var bokehEnabled: Bool
     var syncBokeh: Bool
     var uniformBlur: Bool
@@ -42,6 +43,7 @@ struct RenderSettings: Sendable {
 
     @MainActor
     init(_ s: CameraSettings) {
+        crop = s.framing.crop
         bokehEnabled = s.bokehEnabled
         syncBokeh = s.syncBokeh
         uniformBlur = s.uniformBlur
@@ -57,6 +59,7 @@ struct RenderSettings: Sendable {
 struct RenderedFrame: @unchecked Sendable {
     let texture: MTLTexture
     let pixelBuffer: CVPixelBuffer
+    let crop: CGRect
     fileprivate let backing: CVMetalTexture
 }
 
@@ -125,6 +128,7 @@ final class BokehRenderer: @unchecked Sendable {
         var apertureBlades: Int32
         var matteStrength: Float
         var useDepth: Int32
+        var crop: SIMD4<Float>
     }
 
     init?() {
@@ -343,7 +347,7 @@ final class BokehRenderer: @unchecked Sendable {
         guard let luma = makeTexture(pixelBuffer, plane: 0, format: .r8Unorm),
               let chroma = makeTexture(pixelBuffer, plane: 1, format: .rg8Unorm) else { return nil }
         if size != (w, h) { allocate(w: w, h: h) }
-        guard let linearTex, let output = makeOutputFrame(w: w, h: h),
+        guard let linearTex, let output = makeOutputFrame(w: w, h: h, crop: settings.crop),
               let cmd = queue.makeCommandBuffer() else { return nil }
 
         var help = LightUniforms(tintAndGain: SIMD4<Float>(settings.tint, max(settings.exposureGain, 1)),
@@ -589,7 +593,7 @@ final class BokehRenderer: @unchecked Sendable {
         kCVMetalTextureUsage as String: MTLTextureUsage.shaderRead.union(.shaderWrite).rawValue
     ] as CFDictionary
 
-    private func makeOutputFrame(w: Int, h: Int) -> RenderedFrame? {
+    private func makeOutputFrame(w: Int, h: Int, crop: CGRect) -> RenderedFrame? {
         if outputPool == nil || outputSize != (w, h) {
             let attrs: [String: Any] = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -618,7 +622,7 @@ final class BokehRenderer: @unchecked Sendable {
                               kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey,
                               kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
-        return RenderedFrame(texture: texture, pixelBuffer: buffer, backing: backing)
+        return RenderedFrame(texture: texture, pixelBuffer: buffer, crop: crop, backing: backing)
     }
 
     // MARK: - Plumbing
@@ -644,7 +648,8 @@ final class BokehRenderer: @unchecked Sendable {
             maxCoCPixels: maxCoC,
             apertureBlades: s.hexIris ? 6 : 0,
             matteStrength: s.autoFocusSubject ? 0.9 : 0.0,
-            useDepth: s.uniformBlur ? 0 : 1
+            useDepth: s.uniformBlur ? 0 : 1,
+            crop: SIMD4(Float(s.crop.minX), Float(s.crop.minY), Float(s.crop.width), Float(s.crop.height))
         )
     }
 
