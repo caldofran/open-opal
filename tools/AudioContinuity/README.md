@@ -1,0 +1,39 @@
+# Physical C1 audio observer
+
+Standalone diagnostic for [F0-09](https://github.com/caldofran/open-opal/issues/37). The application and its extensions do not use this code. Build from the repository root on macOS. Only the first executable below is safe to run offline.
+
+```sh
+rtk mkdir -p build/audio
+rtk clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined tools/AudioContinuity/test.cpp -o build/audio/test
+rtk ./build/audio/test
+rtk plutil -lint tools/AudioContinuity/Info.plist
+rtk clang++ -std=c++17 -Wall -Wextra -Werror -O2 -fmodules-cache-path=build/audio/cache -fmodules tools/AudioContinuity/main.mm -framework CoreAudio -framework IOKit -framework AVFoundation -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,tools/AudioContinuity/Info.plist -o build/audio/AudioContinuity
+```
+
+## Reserved sessions only
+
+1. Obtain explicit consent for the observer, microphone, USB/HAL metadata, Composer video and the specific transitions. Check global reservations in the fork, claim a single exclusive slot and confirm with the operator that no call or recording is active. Follow the [workflow](../../docs/roadmap/workflow.md) and [permission matrix](../../docs/roadmap/permissions.md). Stop if consent, coverage or setup is unclear. Never use a second controller.
+2. Start with Composer and other capture apps closed. Confirm one stock C1, fixed connection, lighting, non-personal moving target and a steady external 1 kHz tone at a comfortable level. Keep the sound source fixed throughout. Record selection, profile and pause for restoration. Do not warm up video, even for discovery. Do not reconnect, wake or reboot to manufacture a first start.
+3. Classify the next physical video start since USB enumeration as `first`, `subsequent` or `unknown`, and the input history as `held` since near enumeration, opened `later` or `unknown`. Use known history only. Record relative timing if available. Keep unknowns if automatic activation or hidden state makes order ambiguous. A preview or virtual client opening does not prove a new physical stream.
+4. Only then run `rtk bypass ./build/audio/AudioContinuity --reserved-c1 unknown unknown` in a terminal, replacing each classification when supported. The tool requires existing microphone authorization and never requests it. Stop on any prompt, loss, ambiguity, refusal or setup request. Never change permissions or install a utility to continue. Type `stop` or interrupt to abandon the observation.
+5. Wait for **Baseline ready**. Enter each marker on its own line, wait for the **Measuring** acknowledgment, then perform the named action manually. Leave several seconds of observation per action, especially after first video. The tool has no control over Composer or video. Do not queue markers. Keep watching for errors before continuing.
+
+| Marker | Operator action or observation |
+|---|---|
+| `launch` | Open Composer once. Include setup time in this interval. |
+| `idle`, `auto` | Mark observed idle or automatic activation as applicable. Record skipped states. |
+| `on`, `physical` | Explicitly activate video if needed. Separately mark independent evidence of physical streaming if available. |
+| `attach`, `detach` | Optional virtual viewer changes only with separate client consent. Never select direct video for discovery. |
+| `change`, `restore` | Apply one approved reversible setting, then restore it on its own edge. |
+| `pause`, `resume` | Manually pause. Check for unintended restart. Resume only on explicit operator action. |
+| `off`, `quit` | Switch video off, then exit Composer. |
+| `tail` | Enter after confirmed exit. Let the observer finish automatically after at least ten more seconds of signal. |
+
+Stop at the first failure. Restore selections, setting, profile, manual pause and app state. Confirm stock recovery only within consent and without overriding pause. Record unavailable checks. Release the slot in the issue even after an aborted trial. Never reopen or switch the observer to mask a failure. Keep only sanitized aggregates. Note the video evidence, skipped actions, requester and dialogs separately. A clean row covers only the observed interval. The operator must verify action coverage.
+
+## Reading the counters
+
+- Selection requires one stock registry match with the four UAC/UVC interfaces and one USB HAL model match with a single input stream, following [F0-08](../../docs/roadmap/reports/F0-08.md). This assumes a single known C1. There is no serial correlation. The IOProc binds once to that device. The default route is never followed or changed. Registry generations and stream identity stay local. HAL listeners supplement checks roughly every 100 ms and at markers. Polling can miss transient changes. A changed generation fails even with the same name. An ambiguous notification alone leaves continuity unmeasured.
+- The accepted format is physical 48 kHz stereo 24-bit PCM and HAL interleaved stereo float32 at the same rate. No negotiation or conversion by this tool. Each callback needs at least 192 frames. At least one channel must contain a 1 kHz component with estimated power ≥ −50 dBFS relative to unit mean square and ≥ 25% of that channel's energy. This is a fixed diagnostic threshold, uncalibrated on hardware. Check the source independently. Silence and a missing tone fail the signal check. A short buffer, nonfinite value or invalid clock leaves evidence incomplete. The detector cannot certify both channels, sub-buffer continuity or sound provenance.
+- Frame counts are per stereo frame. Sample positions span markers. A forward jump counts missing frames, an overlap or backward jump counts a reset candidate. The maximum monotonic receipt interval includes the tail to the marker and the full interval spanning the marker in the following row. A delayed callback alone does not count as lost frames. A pending gap over one second stops observation as unmeasured. Baseline and tail each require ≥ 480000 frames and ≥ 10 seconds between the first and last receipts.
+- Only timing, frame counts and signal classifications enter the bounded queue. No audio leaves the callback. Queue loss, processor overload and absent evidence stop the trial as unmeasured unless a failure was independently established. Abnormal I/O stop is a delivery failure. No process attribution is attempted. Observer activity says nothing about Composer's own use of audio.

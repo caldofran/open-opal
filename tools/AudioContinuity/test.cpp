@@ -1,0 +1,123 @@
+// Synthetic only. No OS audio, video, USB or permission APIs.
+#include "continuity.hpp"
+#include <cassert>
+#include <cmath>
+#include <iostream>
+
+using namespace audio;
+
+static Block block(double time, double start) {
+    return {time, start, 480, Signal::tone};
+}
+
+int main() {
+    float stereo[960]{};
+    assert(checkTone(stereo, 480) == Signal::silent);
+    for (int i = 0; i < 480; ++i) stereo[2*i] = .1 * sin(i * 2 * M_PI / 48);
+    assert(checkTone(stereo, 480) == Signal::tone);
+    for (int i = 0; i < 480; ++i) stereo[2*i] = .1 * sin(i * 2 * M_PI / 24);
+    assert(checkTone(stereo, 480) == Signal::absent);
+    stereo[1] = NAN;
+    assert(checkTone(stereo, 480) == Signal::unknown);
+    assert(checkTone(nullptr, 480) == Signal::unknown);
+
+    assert(!accepts("closed", "launch", false));
+    assert(!accepts("closed", "on", true));
+    assert(accepts("closed", "launch", true));
+    assert(accepts("launch", "auto", false));
+    assert(!accepts("pause", "tail", false));
+    assert(!accepts("quit", "resume", false));
+    assert(accepts("quit", "tail", false));
+    assert(!accepts("tail", "launch", true));
+
+    Timeline trace(0);
+    for (int i = 0; i < 1000; ++i) trace.receive(block(10*i, 480*i));
+    assert(!trace.tenSeconds());
+    trace.receive(block(10000, 480000));
+    assert(trace.tenSeconds() && trace.row.frames == 480480);
+    trace.mark(10005);
+    trace.receive(block(10040, 480480));
+    assert(trace.row.maxGap == 40 && trace.row.missing == 0);
+    trace.receive(block(10041, 480960)); // queued, contiguous
+    assert(trace.row.outcome() == Outcome::clean);
+    assert(trace.snapshot(10091).maxGap == 50);
+    assert(trace.snapshot(11042).outcome() == Outcome::unknown);
+    assert(trace.snapshot(11042).missing == 0);
+    trace.mark(10045);
+    trace.receive(block(10051, 481447));
+    assert(trace.row.missing == 7 && trace.row.outcome() == Outcome::failed);
+    trace.receive(block(10061, 481447)); // duplicate
+    trace.receive(block(10071, 0));      // reset
+    assert(trace.row.resets == 2 && trace.row.missing == 7);
+
+    Timeline tail(0);
+    tail.receive(block(0, 0));
+    tail.mark(10);
+    assert(tail.snapshot(10010).outcome() == Outcome::unknown && !tail.tenSeconds());
+    tail.receive(block(10020, 480));
+    assert(!tail.tenSeconds() && tail.row.maxGap == 10020 && tail.row.missing == 0);
+    for (int i = 1; i <= 1000; ++i) tail.receive(block(10020+10*i, 480+480*i));
+    assert(tail.tenSeconds());
+
+    USB pinned{1, 2, 3, 4, 5};
+    Row route;
+    route.checkUSB(pinned, pinned);
+    route.checkRoute(true);
+    route.checkFormat(48000, 2);
+    assert(!route.flags);
+    route.checkUSB(pinned, {1, 2, 0, 4, 5});
+    assert(route.has(Fault::removed));
+    route.checkUSB(pinned, {6, 7, 8, 9, 10});
+    assert(route.has(Fault::usb));
+    route.checkRoute(false);
+    assert(route.has(Fault::route));
+    for (auto rate : {44100, 48000}) {
+        Row format;
+        format.checkFormat(rate, rate == 48000 ? 1 : 2);
+        assert(format.has(Fault::format));
+    }
+    for (auto fault : {Fault::stopped, Fault::route, Fault::usb, Fault::format, Fault::removed,
+                       Fault::overflow, Fault::overload, Fault::uncertain}) {
+        Timeline run(0);
+        run.receive(block(10, 0));
+        run.row.note(fault);
+        run.receive(block(20, 480)); // even if the same name returns
+        auto result = fault == Fault::overflow || fault == Fault::overload ||
+                      fault == Fault::uncertain ? Outcome::unknown : Outcome::failed;
+        assert(run.row.outcome() == result);
+    }
+    for (auto signal : {Signal::silent, Signal::absent, Signal::unknown}) {
+        Timeline run(0);
+        run.receive({10, 0, 480, signal});
+        assert(run.row.outcome() == (signal == Signal::unknown ? Outcome::unknown : Outcome::failed));
+    }
+    Timeline invalid(0);
+    invalid.receive(block(0, 0));
+    invalid.receive(block(10, NAN));
+    invalid.receive(block(20, 960));
+    invalid.receive(block(19, 1440));
+    assert(invalid.row.outcome() == Outcome::unknown && invalid.row.missing == 0);
+
+    Timeline cycle(0);
+    int pos = 0;
+    for (auto stage : {"closed", "launch", "idle", "on", "change", "restore",
+                       "pause", "resume", "off", "quit", "tail"}) {
+        cycle.mark(pos * 10);
+        int count = std::string_view(stage) == "closed" || std::string_view(stage) == "tail" ? 1001 : 50;
+        for (int i = 0; i < count; ++i, ++pos) cycle.receive(block(pos * 10, pos * 480));
+        auto row = cycle.snapshot(pos * 10);
+        assert(row.outcome() == Outcome::clean && row.frames == 480u * count && row.maxGap == 10);
+        assert(cycle.tenSeconds() == (count == 1001));
+    }
+
+    Queue<3> queue;
+    Block item{};
+    assert(!queue.pop(item));
+    assert(queue.push(block(1, 0)) && queue.push(block(2, 480)));
+    assert(!queue.push(block(3, 960)));
+    assert(queue.pop(item) && item.start == 0);
+    assert(queue.push(block(4, 1440)));
+    assert(queue.pop(item) && item.start == 480);
+    assert(queue.pop(item) && item.start == 1440 && !queue.pop(item));
+    std::cout << "Audio continuity fixtures passed\n";
+}
