@@ -47,8 +47,8 @@ struct MetalPreview: NSViewRepresentable {
 
     private func bindTap(_ view: TapMTKView, _ coordinator: Coordinator) {
         view.onTap = { [weak coordinator] point in
-            guard let coordinator else { return }
-            onTapToFocus?(point, coordinator.viewPointToSensor(point))
+            guard let sensor = coordinator?.viewPointToSensor(point) else { return }
+            onTapToFocus?(point, sensor)
         }
     }
 
@@ -61,7 +61,7 @@ struct MetalPreview: NSViewRepresentable {
 
         private var queue: MTLCommandQueue?
         private var pipeline: MTLRenderPipelineState?
-        private var lastScale = SIMD2<Float>(1, 1)
+        private var lastMapping: PreviewMapping?
 
         struct Uniforms {
             var scale: SIMD2<Float>
@@ -81,20 +81,6 @@ struct MetalPreview: NSViewRepresentable {
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-        /// Aspect-fill: zoom about the centre until both axes are covered.
-        private func fillScale(image: CGSize, view: CGSize) -> SIMD2<Float> {
-            guard image.width > 0, image.height > 0, view.width > 0, view.height > 0 else {
-                return SIMD2(1, 1)
-            }
-            let imageAspect = image.width / image.height
-            let viewAspect = view.width / view.height
-            return imageAspect > viewAspect
-                // Image is wider than the window: crop its sides.
-                ? SIMD2(Float(viewAspect / imageAspect), 1)
-                // Image is taller: crop top and bottom.
-                : SIMD2(1, Float(imageAspect / viewAspect))
-        }
-
         func draw(in view: MTKView) {
             guard let frame,
                   let pipeline,
@@ -105,12 +91,12 @@ struct MetalPreview: NSViewRepresentable {
                   let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
             let texture = frame.texture
 
-            let scale = fillScale(
-                image: CGSize(width: texture.width, height: texture.height),
-                view: view.drawableSize)
-            lastScale = scale
-
-            var u = Uniforms(scale: scale, mirror: mirrored ? 1 : 0)
+            // Freeze the mapping with the draw, even if new settings arrive while paused.
+            let mapping = PreviewMapping(crop: frame.crop, mirrored: mirrored,
+                                         image: CGSize(width: texture.width, height: texture.height),
+                                         view: view.drawableSize)
+            lastMapping = mapping
+            var u = Uniforms(scale: mapping.scale, mirror: mapping.mirrored ? 1 : 0)
 
             enc.setRenderPipelineState(pipeline)
             enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -125,16 +111,36 @@ struct MetalPreview: NSViewRepresentable {
             cmd.commit()
         }
 
-        /// Map a click in the view (0..1, top-left) back to sensor coordinates,
-        /// reversing the fill-crop and the mirror.
-        func viewPointToSensor(_ p: CGPoint) -> CGPoint {
-            var x = Float(p.x), y = Float(p.y)
-            if mirrored { x = 1 - x }
-            x = (x - 0.5) * lastScale.x + 0.5
-            y = (y - 0.5) * lastScale.y + 0.5
-            return CGPoint(x: CGFloat(min(max(x, 0), 1)),
-                           y: CGFloat(min(max(y, 0), 1)))
+        func viewPointToSensor(_ p: CGPoint) -> CGPoint? {
+            lastMapping?.sensorPoint(p)
         }
+    }
+}
+
+/// The bridge takes normalized regions within the ISP-oriented frame.
+/// The ISP already applied any 180° rotation before Metal and Vision.
+struct PreviewMapping {
+    let crop: CGRect
+    let mirrored: Bool
+    let scale: SIMD2<Float>
+
+    init(crop: CGRect, mirrored: Bool, image: CGSize, view: CGSize) {
+        self.crop = crop
+        self.mirrored = mirrored
+        guard image.width > 0, image.height > 0, view.width > 0, view.height > 0 else {
+            scale = SIMD2(1, 1)
+            return
+        }
+        let ratio = (view.width / view.height) / (image.width / image.height)
+        scale = SIMD2(Float(min(1, ratio)), Float(min(1, 1 / ratio)))
+    }
+
+    /// Follow the preview shader through aspect fill and reflection, then the composite crop.
+    func sensorPoint(_ point: CGPoint) -> CGPoint {
+        let x = (min(max(point.x, 0), 1) - 0.5) * CGFloat(scale.x) + 0.5
+        let y = (min(max(point.y, 0), 1) - 0.5) * CGFloat(scale.y) + 0.5
+        return CGPoint(x: crop.minX + (mirrored ? 1 - x : x) * crop.width,
+                       y: crop.minY + y * crop.height)
     }
 }
 

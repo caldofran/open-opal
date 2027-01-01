@@ -10,16 +10,24 @@ struct FaceLight: Sendable, Equatable {
 }
 
 enum FaceLightSampler {
-    /// Finds the largest face and measures its skin. A few milliseconds, so not
+    /// Convert Vision boxes to top-left input coordinates. Measure only visible skin.
+    static func skinRegion(_ boxes: [CGRect], crop: CGRect) -> CGRect? {
+        boxes.compactMap { box -> CGRect? in
+            guard box.width > 0.04 else { return nil }
+            let skin = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+                .insetBy(dx: box.width * 0.12, dy: box.height * 0.12)
+                .intersection(crop)
+            return skin.isEmpty ? nil : skin
+        }.max { $0.width < $1.width }
+    }
+
+    /// Finds the largest visible face and measures its skin. A few milliseconds, so not
     /// for the capture thread.
-    static func sample(_ buffer: CVPixelBuffer) -> FaceLight? {
+    static func sample(_ buffer: CVPixelBuffer, crop: CGRect) -> FaceLight? {
         let request = VNDetectFaceRectanglesRequest()
         try? VNImageRequestHandler(cvPixelBuffer: buffer).perform([request])
-        guard let found = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width })?.boundingBox,
-              found.width > 0.04 else { return nil }
-        // Vision counts from the bottom. Trim the edges, which are hair and wall.
-        let face = CGRect(x: found.minX, y: 1 - found.maxY, width: found.width, height: found.height)
-            .insetBy(dx: found.width * 0.12, dy: found.height * 0.12)
+        guard let boxes = request.results?.map(\.boundingBox),
+              let face = skinRegion(boxes, crop: crop) else { return nil }
 
         guard CVPixelBufferGetPlaneCount(buffer) == 2,
               CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }

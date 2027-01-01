@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -21,6 +22,9 @@ final class CameraSettings {
     /// so we have to undo it ourselves. Done on the device ISP (free), which is
     /// why it's a cold setting.
     var rotate180 = true                  { didSet { if oldValue != rotate180 { coldSettingChanged() } } }
+
+    /// Host-only. Start each launch at the full field of view.
+    var framing = ManualFraming()
 
     /// Preview only. A webcam preview should read like a mirror, but the image
     /// other people see must NOT be mirrored or your text comes out backwards —
@@ -453,6 +457,7 @@ final class CameraSettings {
     }
 
     func reset() {
+        framing = ManualFraming()
         autoExposure = true; evCompensation = 0; aeLock = false
         exposeForFace = true
         lowLightHelp = true
@@ -464,6 +469,36 @@ final class CameraSettings {
         antiBanding = .auto
         sharpness = 0; lumaDenoise = 1; chromaDenoise = 4
         brightness = 0; contrast = 0; saturation = 0
+    }
+}
+
+/// Normalized coordinates in the delivered frame, after ISP orientation.
+/// Pan spans the available travel from -1 (left/top) to 1 (right/bottom).
+struct ManualFraming: Equatable, Sendable {
+    static let zoomRange = 1.0...4.0
+    var zoom = 1.0 {
+        didSet {
+            zoom = zoom.isFinite ? zoom.clamped(Self.zoomRange.lowerBound, Self.zoomRange.upperBound) : 1
+            if zoom == 1 { panX = 0; panY = 0 }
+        }
+    }
+    var panX = 0.0
+    var panY = 0.0
+
+    init() {}
+
+    var crop: CGRect {
+        let span = 1 / zoom
+        func origin(_ pan: Double) -> Double {
+            let position = pan.isFinite ? pan.clamped(-1, 1) : 0
+            return (1 - span) * (1 + position) / 2
+        }
+        return CGRect(x: origin(panX), y: origin(panY), width: span, height: span)
+    }
+
+    /// The feeder aspect-fits the picture inside its output.
+    func upscales(input: CGSize, output: CGSize) -> Bool {
+        input.width * crop.width < output.width && input.height * crop.height < output.height
     }
 }
 

@@ -8,6 +8,7 @@ import SwiftUI
 struct Controls: View {
     var body: some View {
         VStack(spacing: 0) {
+            FramingControls()
             BlurControls()
             LightControls()
             ColourControls()
@@ -77,6 +78,41 @@ private struct ColourTemperature: View {
             get: { Double(settings.whiteBalanceK) },
             set: { settings.whiteBalanceK = Int($0); camera.push() }
         ), range: 1500...10000, step: 100, display: "\(settings.whiteBalanceK) K")
+    }
+}
+
+// MARK: - Framing
+
+private struct FramingControls: View {
+    @Environment(CameraModel.self) private var camera
+
+    var body: some View {
+        @Bindable var settings = camera.settings
+        let live = camera.device.resolution
+        let size = camera.device.state.isLive && live.w > 0 ? live : settings.outputMode.pixelSize
+        let output = CGSize(width: VirtualCameraFrameConverter.width, height: VirtualCameraFrameConverter.height)
+        let direction = settings.mirrorPreview ? -1.0 : 1.0
+        let horizontal = Binding(
+            get: { settings.framing.panX * direction },
+            set: { settings.framing.panX = $0 * direction }
+        )
+
+        Fold("Framing", key: "framing",
+             about: "Digital zoom crops the preview and outgoing video. Pan toward the part of the preview you want to keep.") {
+            OpalSlider("Digital zoom", value: $settings.framing.zoom, range: ManualFraming.zoomRange,
+                       step: 0.05, display: String(format: "%.2f×", settings.framing.zoom))
+            if settings.framing.upscales(input: CGSize(width: size.w, height: size.h), output: output) {
+                Note("Upscaling to 1080p. Fine detail may look softer.", tone: .warning)
+            }
+            if settings.framing.zoom > 1 {
+                OpalSlider("Pan left / right", value: horizontal, range: -1...1, step: 0.01,
+                           display: horizontal.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
+                OpalSlider("Pan up / down", value: $settings.framing.panY, range: -1...1, step: 0.01,
+                           display: settings.framing.panY.formatted(.percent.precision(.fractionLength(0))))
+                Button("Reset framing") { settings.framing = ManualFraming() }
+                    .buttonStyle(.quiet)
+            }
+        }
     }
 }
 
