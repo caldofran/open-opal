@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import OSLog
@@ -36,33 +37,89 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
         case restartRequired
         case reopenRequired
         case installing
+        case removing
         case needsApproval
         case installed
         case failed(String)
 
+        // Preserve independent CMIO discovery if a properties lookup stalls.
+        var canPollFeeder: Bool {
+            switch self {
+            case .unknown, .checking, .installed, .failed: return true
+            case .outdated, .installing, .removing, .needsApproval, .restartRequired, .reopenRequired: return false
+            }
+        }
+
         var decision: PermissionCoordinator.Decision {
             switch self {
             case .installed: return .authorized
-            case .installing, .needsApproval, .checking: return .pending
+            case .installing, .removing, .needsApproval, .checking: return .pending
             case .restartRequired, .reopenRequired, .failed: return .unavailable
-            case .unknown, .outdated: return .undetermined
+            case .unknown: return .undetermined
+            case .outdated: return .updateAvailable
             }
         }
     }
 
+    /// Only the first conclusive lookup can trigger the existing launch
+    /// update. Later panel and foreground checks are strictly observational.
+    struct LaunchCheck {
+        private var pendingLaunch: Bool
+
+        init(afterReplacement: Bool = false) {
+            pendingLaunch = !afterReplacement
+        }
+
+        mutating func endLaunch() { pendingLaunch = false }
+
+        mutating func inspect(bundled: (String, String)?, enabled: [(String, String)],
+                              pending: Bool) -> (status: Status, replace: Bool) {
+            defer { pendingLaunch = false }
+            if pending { return (.needsApproval, false) }
+            guard !enabled.isEmpty else { return (.unknown, false) }
+            guard let bundled else { return (.failed("Missing extension version."), false) }
+            if enabled.contains(where: { $0 == bundled }) { return (.installed, false) }
+            return (.outdated, pendingLaunch)
+        }
+    }
+
+    private static let replacementFlag = "--openopal-after-replacement"
+    private var launchCheck = LaunchCheck(
+        afterReplacement: ProcessInfo.processInfo.arguments.contains(ExtensionInstaller.replacementFlag))
     private(set) var status: Status = .unknown
 
     private var lookup: OSSystemExtensionRequest?
-    private var activation: OSSystemExtensionRequest?
+    private var operation: OSSystemExtensionRequest?
     private var lookupID: ObjectIdentifier? { lookup.map(ObjectIdentifier.init) }
-    private var activationID: ObjectIdentifier? { activation.map(ObjectIdentifier.init) }
+    private var operationID: ObjectIdentifier? { operation.map(ObjectIdentifier.init) }
     private var completion: (@MainActor () -> Void)?
     private var isReplacing = false
+    private var isRemoving = false
     var onUnavailable: (() -> Void)?
+    var onUpdateNeeded: (() -> Void)?
+    var wantsActivation: () -> Bool = { false }
 
     var decision: PermissionCoordinator.Decision {
         if status == .unknown && !isIncludedInApp { return .unavailable }
         return status.decision
+    }
+
+    /// Start the app again, as a fresh process.
+    ///
+    /// A process that was running while the extension was replaced never sees
+    /// the new camera: CoreMediaIO keeps the old, dead one in its device list.
+    /// A fresh process sees the new one at once, so the picture would
+    /// otherwise stay off in other apps until the user quit and reopened.
+    func relaunchIfReplaced() {
+        guard isReplacing, status == .installed else { return }
+        isReplacing = false
+        log.notice("starting the app again so it can see the replaced camera extension")
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\" --args \"$1\"",
+                          Bundle.main.bundleURL.path, Self.replacementFlag]
+        guard (try? task.run()) != nil else { return }
+        NSApplication.shared.terminate(nil)
     }
 
     /// What the app can actually see, from inside its own process. macOS reports
@@ -111,27 +168,56 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
     }
 
     func request(_ finished: @escaping @MainActor () -> Void) {
-        guard let extensionID = Self.extensionID, decision == .undetermined, activation == nil else {
+        guard let extensionID = Self.extensionID, decision.canRequest, operation == nil else {
             finished()
             return
         }
         lookup = nil
         completion = finished
-        isReplacing = status == .outdated
+        let replacing = status == .outdated
         status = .installing
         onUnavailable?()
         let request = OSSystemExtensionRequest.activationRequest(
             forExtensionWithIdentifier: extensionID, queue: .main)
-        activation = request
+        operation = request
+        request.delegate = self
+        if replacing {
+            // Let the old feeder drain before asking macOS to replace it.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                guard self.operation === request else { return }
+                guard self.wantsActivation() else {
+                    self.finish(.outdated)
+                    return
+                }
+                self.isReplacing = true
+                OSSystemExtensionManager.shared.submitRequest(request)
+            }
+        } else {
+            OSSystemExtensionManager.shared.submitRequest(request)
+        }
+    }
+
+    /// Keep the existing explicit removal entry point separate from updates.
+    func uninstall() {
+        guard let extensionID = Self.extensionID, operation == nil else { return }
+        lookup = nil
+        launchCheck.endLaunch()
+        isRemoving = true
+        status = .removing
+        onUnavailable?()
+        let request = OSSystemExtensionRequest.deactivationRequest(
+            forExtensionWithIdentifier: extensionID, queue: .main)
+        operation = request
         request.delegate = self
         OSSystemExtensionManager.shared.submitRequest(request)
     }
 
-    /// A properties lookup never submits an activation. A new lookup replaces
-    /// any unanswered one, so returning from Settings can recover a lost reply.
+    /// A new lookup supersedes an unanswered one. Only the launch check
+    /// can originate a replacement, and only through the coordinator.
     func refresh() {
         guard let extensionID = Self.extensionID, isIncludedInApp,
-              status != .restartRequired, status != .reopenRequired else { return }
+              !isRemoving, status != .restartRequired, status != .reopenRequired else { return }
         switch status {
         case .unknown, .outdated, .failed: status = .checking
         default: break
@@ -144,13 +230,19 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
     }
 
     private func finish(_ result: Status) {
-        activation = nil
+        let replaced = operation != nil && isReplacing && result == .installed
+        let removed = status == .installed && result == .unknown
+        isRemoving = false
+        operation = nil
         lookup = nil
         status = result
-        if status != .installed { onUnavailable?() }
+        if removed || !result.canPollFeeder { onUnavailable?() }
         let finished = completion
         completion = nil
         finished?()
+        // An abandoned intent or manual pause suppresses automatic relaunch.
+        if replaced { status = .reopenRequired }
+        isReplacing = false
     }
 
     /// Version and build of the extension inside this app.
@@ -165,7 +257,7 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
     }
 }
 
-// Both request kinds use the main queue. Check identity before every state
+// All requests use the main queue. Check identity before every state
 // change, including approval notifications that arrive after completion.
 extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
     nonisolated func request(_ request: OSSystemExtensionRequest,
@@ -174,7 +266,7 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
         -> OSSystemExtensionRequest.ReplacementAction {
         let id = ObjectIdentifier(request)
         return MainActor.assumeIsolated {
-            guard activationID == id else { return .cancel }
+            guard operationID == id, wantsActivation() else { return .cancel }
             isReplacing = true
             return .replace
         }
@@ -189,21 +281,20 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
         MainActor.assumeIsolated {
             guard lookupID == id else { return }
             lookup = nil
-            if pending {
-                status = .needsApproval
-                onUnavailable?()
-            } else if let bundled = bundledVersion, enabled.contains(where: { $0 == bundled }) {
-                finish(activation != nil && isReplacing ? .reopenRequired : .installed)
-            } else if activation == nil {
-                finish(enabled.isEmpty ? .unknown : .outdated)
+            let check = launchCheck.inspect(bundled: bundledVersion, enabled: enabled, pending: pending)
+            if operation != nil && check.status != .installed {
+                if check.status == .needsApproval { status = .needsApproval }
+                return
             }
+            finish(check.status)
+            if check.replace { onUpdateNeeded?() }
         }
     }
 
     nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
         let id = ObjectIdentifier(request)
         MainActor.assumeIsolated {
-            guard activationID == id else { return }
+            guard operationID == id else { return }
             status = .needsApproval
         }
     }
@@ -212,11 +303,11 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
                              didFinishWithResult result: OSSystemExtensionRequest.Result) {
         let id = ObjectIdentifier(request)
         MainActor.assumeIsolated {
-            guard activationID == id else { return }
+            guard operationID == id else { return }
             if result == .willCompleteAfterReboot {
                 finish(.restartRequired)
             } else {
-                finish(isReplacing ? .reopenRequired : .installed)
+                finish(isRemoving ? .unknown : .installed)
             }
         }
     }
@@ -247,11 +338,12 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
 
         let id = ObjectIdentifier(request)
         MainActor.assumeIsolated {
-            guard activationID == id || lookupID == id else { return }
-            if lookupID == id && activation != nil {
+            guard operationID == id || lookupID == id else { return }
+            if lookupID == id && operation != nil {
                 lookup = nil
                 return
             }
+            if lookupID == id { launchCheck.endLaunch() }
             log.error("sysext failed [\(ns.domain, privacy: .public) code=\(ns.code) — \(meaning, privacy: .public)]: \(error.localizedDescription, privacy: .public)")
             self.diagnose()
             self.diagnostics.insert("error \(ns.code): \(meaning)", at: 0)

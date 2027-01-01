@@ -480,13 +480,12 @@ private struct VirtualCameraControls: View {
             }
         case .checking:
             Note("Checking the virtual camera…", tone: .hint)
-        case .outdated:
-            Button("Update virtual camera") { camera.installExtension() }
-                .buttonStyle(.quiet)
         case .restartRequired:
             Note("Restart your Mac to finish installing the virtual camera.", tone: .warning)
         case .reopenRequired:
             Note("Reopen Open Opal to use the updated virtual camera.", tone: .warning)
+        case .removing:
+            Note("Removing virtual camera…", tone: .hint)
         case .installing:
             Note("Installing…", tone: .warning)
         case .needsApproval:
@@ -505,7 +504,9 @@ private struct VirtualCameraControls: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        case .unknown:
+            Button("Try again") { camera.refreshPermissions() }
+                .buttonStyle(.quiet)
+        case .unknown, .outdated:
             if !camera.installer.isIncludedInApp {
                 Note("This build supports camera controls and preview. Use a signed extension build to make the camera available to video apps.",
                      tone: .warning)
@@ -513,22 +514,11 @@ private struct VirtualCameraControls: View {
                 Button {
                     camera.installExtension()
                 } label: {
-                    Label("Install virtual camera", systemImage: "arrow.down.circle")
+                    Label(camera.installer.status == .outdated ? "Update virtual camera" : "Install virtual camera",
+                          systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.glow)
             }
-        }
-        switch camera.installer.status {
-        case .checking, .installing, .needsApproval, .failed:
-            Button("Check status") { camera.refreshPermissions() }
-                .buttonStyle(.quiet)
-        default:
-            EmptyView()
-        }
-        if camera.permissions.isPending(.cameraExtension) {
-            Button("Stop waiting") { camera.permissions.cancel(.cameraExtension) }
-                .buttonStyle(.quiet)
-                .help("An installation already submitted to macOS can still complete.")
         }
     }
 }

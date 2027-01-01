@@ -25,8 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             camera.autoLaunch.refresh()
             camera.refreshPermissions()
         }
-        controls.onHide = { [camera] in camera.permissions.cancelPending() }
-        camera.refreshPermissions()
+        controls.onHide = { [camera] in camera.permissions.panelDidHide() }
+        camera.startAtLaunch()
         // `-showPanel float` or `-showPanel dock` opens the controls at launch,
         // for looking at the panel without clicking the menu bar icon.
         if let mode = UserDefaults.standard.string(forKey: "showPanel") {

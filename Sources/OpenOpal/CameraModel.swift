@@ -33,6 +33,10 @@ final class CameraModel {
             .camera: DirectUSBIntent(), .cameraExtension: installer
         ])
         installer.onUnavailable = { [feeder] in feeder.disconnect() }
+        installer.onUpdateNeeded = { [weak self] in self?.installExtension(origin: .launch) }
+        installer.wantsActivation = { [weak permissions] in
+            permissions?.isPending(.cameraExtension) == true
+        }
         device.onDisconnect = { [weak self] in
             self?.resetCaptureTracking()
         }
@@ -100,12 +104,16 @@ final class CameraModel {
         permissions.refresh()
     }
 
-    func installExtension() {
-        permissions.activate(.cameraExtension, start: { _ in }, stop: { [feeder] in feeder.disconnect() })
+    func installExtension(origin: PermissionCoordinator.Origin = .panel) {
+        permissions.activate(.cameraExtension, origin: origin) { [weak self] _ in
+            guard let self, !self.permissions.isPaused else { return }
+            self.installer.relaunchIfReplaced()
+        } stop: { [feeder] in feeder.disconnect() }
     }
 
-    func startCamera() {
-        permissions.activate(.camera) { [weak self] id in
+    func startAtLaunch() {
+        refreshPermissions()
+        permissions.activate(.camera, origin: .launch) { [weak self] id in
             Task { @MainActor in
                 guard let self, self.permissions.active[.camera] == id else { return }
                 await self.start()
@@ -135,7 +143,7 @@ final class CameraModel {
             Task { [feeder, installer] in
                 while true {
                     // Leave the old extension alone while it is being replaced.
-                    if installer.status == .installed { feeder.connectIfNeeded() }
+                    if installer.status.canPollFeeder { feeder.connectIfNeeded() }
                     try? await Task.sleep(for: .seconds(3))
                 }
             }

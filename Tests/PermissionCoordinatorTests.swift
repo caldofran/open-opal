@@ -85,6 +85,8 @@ struct PermissionCoordinatorTests {
         revoked()
         unavailable()
         extensionApproval()
+        launchRegression()
+        replacementLifecycle()
     }
 
     static func firstUse() async {
@@ -122,7 +124,7 @@ struct PermissionCoordinatorTests {
         var ticks = 0
         for second in 1...60 {
             await Task { @MainActor in ticks += 1 }.value
-            if second == 30 { s.coordinator.cancelPending() }
+            if second == 30 { s.coordinator.panelDidHide() }
             if second == 59 { s.menuClick() }
             precondition(s.video.decision == .undetermined)
             clock.tick()
@@ -255,17 +257,104 @@ struct PermissionCoordinatorTests {
         precondition(s.coordinator.isPending(.cameraExtension) && s.installer.dialogs == 1)
         s.video.decision = .authorized
         s.panelClick()
-        s.coordinator.cancelPending()
+        s.coordinator.panelDidHide()
         s.installer.resolve(Status.installed.decision)
         s.installer.replies[0]()
         precondition(s.requests == 1 && s.starts == [.camera] && s.stops.isEmpty)
 
-        let usb = PermissionCoordinator(providers: [.camera: DirectUSBIntent()])
-        var starts = 0
-        usb.refresh()
-        precondition(usb.active.isEmpty && usb.decisions[.camera] == .intentOnly)
-        for _ in 0..<10 { usb.activate(.camera, start: { _ in starts += 1 }, stop: {}) }
-        precondition(starts == 1)
-        print("P6 passed: extension states, one explicit update, independent preview, USB intent without a grant")
+        print("P6 passed: extension states, abandoned update, independent preview")
+    }
+
+    static func launchRegression() {
+        let media = Scenario()
+        for resource in [Resource.camera, .cameraExtension, .recordingAudio, .screen] {
+            media.coordinator.activate(resource, origin: .launch, start: { _ in preconditionFailure() }, stop: {})
+        }
+        precondition(media.requests == 0 && media.starts.isEmpty)
+
+        for helper in [false, true] {
+            var launcher = CameraLaunchPolicy()
+            if helper { precondition(launcher.updateDemand(true)) }
+            let usb = PermissionCoordinator(providers: [.camera: DirectUSBIntent()])
+            var starts = 0
+            let launch = {
+                usb.activate(.camera, origin: .launch, start: { _ in starts += 1 }, stop: {})
+            }
+            launch()
+            if helper { launcher.launchCompleted() }
+            precondition(starts == 1 && usb.decisions[.camera] == .intentOnly)
+            for _ in 0..<10 { usb.refresh() }
+            launch()
+            usb.pauseCamera()
+            launch()
+            precondition(starts == 1 && usb.active.isEmpty && usb.isPaused)
+        }
+
+        typealias Check = ExtensionInstaller.LaunchCheck
+        typealias Status = ExtensionInstaller.Status
+        let current = ("1", "2")
+        let old = ("1", "1")
+        for (enabled, pending, expected) in [
+            ([], false, Status.unknown), ([current], false, .installed),
+            ([old, current], false, .installed), ([old], true, .needsApproval),
+            ([old], false, .outdated), ([("0", "2")], false, .outdated)
+        ] {
+            var check = Check()
+            let first = check.inspect(bundled: current, enabled: enabled, pending: pending)
+            precondition(first.status == expected && first.replace == (expected == .outdated))
+            for _ in 0..<10 {
+                let again = check.inspect(bundled: current, enabled: [old], pending: false)
+                precondition(!again.replace)
+            }
+        }
+        var reopened = Check(afterReplacement: true)
+        precondition(!reopened.inspect(bundled: current, enabled: [old], pending: false).replace)
+        var failed = Check()
+        failed.endLaunch()
+        precondition(!failed.inspect(bundled: current, enabled: [old], pending: false).replace)
+        var invalid = Check()
+        precondition(!invalid.inspect(bundled: nil, enabled: [old], pending: false).replace)
+        print("Launch passed: manual and helper USB intent, no media prompts, one version-gated replacement")
+    }
+
+    static func replacementLifecycle() {
+        typealias Status = ExtensionInstaller.Status
+        precondition(Status.checking.canPollFeeder && Status.installed.canPollFeeder)
+        for state in [Status.outdated, .installing, .removing, .needsApproval, .restartRequired, .reopenRequired] {
+            precondition(!state.canPollFeeder)
+        }
+
+        for result in [Status.installed, .restartRequired, .failed("test")] {
+            let s = Scenario()
+            s.installer.decision = Status.outdated.decision
+            var completions = 0
+            s.coordinator.activate(.cameraExtension, origin: .launch,
+                                   start: { _ in completions += 1 }, stop: {})
+            s.installer.decision = Status.needsApproval.decision
+            s.coordinator.panelDidHide()
+            precondition(s.coordinator.isPending(.cameraExtension))
+            for _ in 0..<10 { s.coordinator.refresh() }
+            s.installer.resolve(result.decision)
+            s.installer.replies[0]()
+            precondition(s.requests == 1 && completions == (result == .installed ? 1 : 0))
+            precondition(s.starts.isEmpty && !s.coordinator.isPending(.cameraExtension))
+        }
+        let removed = Scenario()
+        removed.panelClick()
+        removed.installer.decision = Status.outdated.decision
+        removed.coordinator.activate(.cameraExtension, origin: .launch,
+                                     start: { _ in preconditionFailure() }, stop: {})
+        removed.installer.decision = Status.unknown.decision
+        removed.video.resolve(.denied)
+        precondition(removed.installer.dialogs == 0 && !removed.coordinator.isPending(.cameraExtension))
+
+        let cancelled = Scenario()
+        cancelled.installer.decision = Status.outdated.decision
+        cancelled.coordinator.activate(.cameraExtension, origin: .launch,
+                                       start: { _ in preconditionFailure() }, stop: {})
+        cancelled.coordinator.cancelPending()
+        cancelled.installer.resolve(.authorized)
+        precondition(cancelled.requests == 1)
+        print("Replacement passed: panel isolation, activation, reboot, failure, stale completion and shutdown")
     }
 }

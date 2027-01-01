@@ -24,15 +24,18 @@ final class DirectUSBIntent: PermissionProvider {
 final class PermissionCoordinator {
     enum Resource { case camera, recordingAudio, screen, cameraExtension }
     enum Decision {
-        case undetermined, authorized, denied, restricted, pending, unavailable, intentOnly
+        case undetermined, authorized, denied, restricted, pending, unavailable, intentOnly, updateAvailable
 
+        var canRequest: Bool { self == .undetermined || self == .updateAvailable }
         var allowsStart: Bool { self == .authorized || self == .intentOnly }
     }
+    enum Origin { case panel, launch }
     enum Availability { case ready, absent, busy, stalled }
 
     private struct Intent {
         let id = UUID()
         let resource: Resource
+        let origin: Origin
         let start: @MainActor (UUID) -> Void
         let stop: @MainActor () -> Void
     }
@@ -67,19 +70,30 @@ final class PermissionCoordinator {
     /// Clearing pause does not itself authorize or start a session.
     func resumeCamera() { isPaused = false }
 
-    /// Only call from an explicit action. Neither reconnect notifications nor
-    /// status refreshes create intents. Use the ID to fence async delivery.
-    func activate(_ resource: Resource, start: @escaping @MainActor (UUID) -> Void,
-                  stop: @escaping @MainActor () -> Void) {
+    /// Media prompts require an explicit action. Neither reconnect notifications
+    /// nor status refreshes create intents. Fence async delivery with the ID.
+    func activate(_ resource: Resource, origin: Origin = .panel,
+                  start: @escaping @MainActor (UUID) -> Void, stop: @escaping @MainActor () -> Void) {
+        // Preserve the host's USB launch path without granting launch the
+        // ability to ask for media access or install a missing extension.
+        if origin == .launch {
+            switch resource {
+            case .camera: guard providers[resource] is DirectUSBIntent else { return }
+            case .cameraExtension: guard providers[resource]?.decision == .updateAvailable else { return }
+            case .recordingAudio, .screen: return
+            }
+        }
         refresh()
         guard providers[resource] != nil, active[resource] == nil, !isPending(resource),
               outstanding?.resource != resource,
               resource != .camera || (!isPaused && cameraAvailability == .ready) else { return }
-        queue.append(Intent(resource: resource, start: start, stop: stop))
+        queue.append(Intent(resource: resource, origin: origin, start: start, stop: stop))
         advance()
     }
 
-    /// Closing a surface abandons pending work but leaves running paths alone.
+    /// Panel dismissal must not abandon the host's launch-time update.
+    func panelDidHide() { queue.removeAll { $0.origin == .panel } }
+
     func cancelPending() { queue.removeAll() }
 
     func cancel(_ resource: Resource) {
@@ -95,7 +109,7 @@ final class PermissionCoordinator {
             let state = provider.decision
             decisions[resource] = state
             if active[resource] != nil && !state.allowsStart { cancel(resource) }
-            if outstanding?.resource == resource && state != .undetermined && state != .pending {
+            if outstanding?.resource == resource && !state.canRequest && state != .pending {
                 outstanding = nil
             }
         }
@@ -109,7 +123,12 @@ final class PermissionCoordinator {
             guard queue.contains(where: { $0.id == intent.id }), let provider = providers[resource] else { continue }
             let state = provider.decision
             decisions[resource] = state
-            if state == .undetermined {
+            if state.canRequest {
+                // A queued launch update may have lost its installed target.
+                if intent.origin == .launch && state != .updateAvailable {
+                    queue.removeAll { $0.id == intent.id }
+                    continue
+                }
                 guard outstanding == nil else { continue }
                 outstanding = (resource, intent.id)
                 let id = intent.id
