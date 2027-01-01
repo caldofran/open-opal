@@ -29,6 +29,9 @@ System Settings if asked.
 
 ## Building
 
+For fork development, follow the [camera-free worktree guide](docs/roadmap/development.md).
+Run `bash scripts/check-synthetic.sh` before bootstrap to test video input without launching the app.
+
 ```sh
 brew install cmake ninja xcodegen
 ./scripts/bootstrap.sh
