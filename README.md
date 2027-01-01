@@ -1,5 +1,9 @@
 # Open Opal
 
+> **Fork workspace** · [Roadmap](docs/roadmap/README.md) · [Open tasks](https://github.com/caldofran/open-opal/issues) · [Benchmarks](docs/roadmap/reports/F0-06.md) · [Upstream](https://github.com/alii/open-opal)
+>
+> The default branch, `develop`, contains fork integration work. The `master` branch tracks upstream. Installation and release links below refer to upstream builds. No fork binary is published here.
+
 A native macOS app for the Opal C1 webcam. Opal discontinued the C1 and its
 Composer software; Open Opal keeps the camera working, and adds a few things.
 
