@@ -1,6 +1,6 @@
 // Reserved, consented sessions only. Never opens video or changes the default input.
 #import <AVFoundation/AVFoundation.h>
-#include "stock.hpp"
+#include "first.hpp"
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -104,9 +104,57 @@ static void drain(Timeline &trace, Startup *startup, Baseline &gate) {
     trace.row.flags |= alerts.load();
 }
 
-static int observe(bool diagnostic) {
+// First wait for removal, then require an explicit arm command while absent.
+// No IOProc exists yet. The single audio open follows confirmed re-enumeration.
+static bool waitForReturn(FirstStart &first) {
+    USB before{};
+    VideoMonitor original;
+    bool active = false;
+    if (!inventory(before) || std::find(before.begin(), before.end(), 0) != before.end() ||
+        !original.find() || !original.read(active) || active) {
+        std::cerr << "Initial USB or physical video idle check failed. Do not disconnect.\n";
+        return false;
+    }
+    first.original = before[0];
+    std::cout << "USB present, physical video idle. Waiting for operator removal." << std::endl;
+    bool armed = false;
+    double deadline = now() + 180000;
+    while (!cancelled && now() < deadline) {
+        pollfd console{STDIN_FILENO, POLLIN, 0};
+        int status = poll(&console, 1, 25);
+        if (status < 0 || (status && !(console.revents & POLLIN))) return false;
+        USB current{};
+        if (!inventory(current)) return false;
+        bool wasPresent = !first.removed;
+        bool complete = first.returned(current, now());
+        if (first.invalid || (first.current && !armed)) return false;
+        if (wasPresent && first.removed)
+            std::cout << "USB absent. Wait for arm before reconnecting." << std::endl;
+        if (status) {
+            std::string command;
+            if (!std::getline(std::cin, command) || command != "arm" || !first.removed ||
+                armed || current[0] || !authorized()) return false;
+            armed = true;
+            deadline = now() + 120000;
+            std::cout << "Armed for one return." << std::endl;
+        }
+        if (first.current && now() - first.seen > 10000) return false;
+        if (!complete) continue;
+        Stock candidate;
+        if (!candidate.select()) continue;
+        if (candidate.ids != current) return false;
+        stock = candidate;
+        std::cout << "Fresh USB generation. HAL ready after_ms=" << now() - first.seen << std::endl;
+        return true;
+    }
+    return false;
+}
+
+static int observe(bool diagnostic, bool cold) {
+    FirstStart first{0};
+    VideoMonitor video;
     Row initial;
-    if (!stock.select()) {
+    if (cold ? !waitForReturn(first) : !stock.select()) {
         std::cerr << "Cannot isolate one stock USB C1 and HAL input. Stop.\n";
         return 2;
     }
@@ -124,6 +172,7 @@ static int observe(bool diagnostic) {
     bool complete = false;
     std::cout << "48000 Hz stereo, physical 24-bit PCM, callback float32. "
               << (diagnostic ? "Startup only. Keep Composer closed." : "Wait for baseline.") << std::endl;
+    if (cold) std::cout << "Audio started after_usb_ms=" << now() - first.seen << std::endl;
     double nextCheck = 0;
     bool ready = false, reported = false;
     while (!cancelled) {
@@ -138,6 +187,19 @@ static int observe(bool diagnostic) {
                 break;
             }
             stock.check(trace.row);
+            if (cold) {
+                bool active = false;
+                bool previous = first.running;
+                if (!video.id && !video.find()) {
+                    if (now() - begin > 5000) trace.row.note(Fault::uncertain);
+                } else if (!video.read(active) || !first.video(active, now())) {
+                    std::cerr << "Video status unavailable or active before launch. Stop." << std::endl;
+                    trace.row.note(Fault::uncertain);
+                } else if (active != previous || first.idle == 1) {
+                    std::cout << "Video running=" << active << " phase=" << phase
+                              << " after_usb_ms=" << now() - first.seen << std::endl;
+                }
+            }
             nextCheck = now() + 100;
         }
         drain(trace, diagnostic ? &startup : nullptr, gate);
@@ -179,6 +241,7 @@ static int observe(bool diagnostic) {
             std::cout << "Marker rejected. Wait or stop." << std::endl;
             continue;
         }
+        if (cold && command == "launch" && !first.launch(edge)) break;
         print(phase, row);
         trace.mark(edge);
         phase = command;
@@ -202,6 +265,11 @@ static int observe(bool diagnostic) {
                   << " lost_after_tone=" << startup.lost << " callback_max_ms=" << startup.maxInterval
                   << " stop_tail_ms=" << stopped - startup.last << std::endl;
     }
+    if (cold) {
+        std::cout << "prelaunch_idle_checks=" << first.idle << " video_starts=" << first.starts
+                  << " first_video_after_launch_ms=" << first.firstRun - first.launched
+                  << " first_audio_after_usb_ms=" << gate.onset.first - first.seen << std::endl;
+    }
     if (!diagnostic && !reported && gate.started) print("startup", gate.initial);
     print(!diagnostic && !gate.started ? "startup" : phase, final);
     return final.outcome() == Outcome::clean ? 0 : 1;
@@ -210,7 +278,8 @@ static int observe(bool diagnostic) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         bool diagnostic = argc == 2 && std::string(argv[1]) == "--reserved-startup";
-        if (!isatty(STDIN_FILENO) || (!diagnostic && (argc != 4 || std::string(argv[1]) != "--reserved-c1" ||
+        bool cold = argc == 2 && std::string(argv[1]) == "--reserved-first";
+        if (!isatty(STDIN_FILENO) || (!cold && !diagnostic && (argc != 4 || std::string(argv[1]) != "--reserved-c1" ||
             !std::set<std::string>{"first", "subsequent", "unknown"}.count(argv[2]) ||
             !std::set<std::string>{"held", "later", "unknown"}.count(argv[3])))) {
             std::cerr << "Requires consent, exclusive reservation and an interactive terminal. See README.\n";
@@ -220,9 +289,9 @@ int main(int argc, char **argv) {
             std::cerr << "No existing microphone authorization. Stop.\n";
             return 2;
         }
-        if (!diagnostic) std::cout << "Video start=" << argv[2] << " input since enumeration=" << argv[3] << std::endl;
+        if (!diagnostic && !cold) std::cout << "Video start=" << argv[2] << " input since enumeration=" << argv[3] << std::endl;
         std::signal(SIGINT, [](int) { cancelled = 1; });
         std::signal(SIGTERM, [](int) { cancelled = 1; });
-        return observe(diagnostic);
+        return observe(diagnostic, cold);
     }
 }

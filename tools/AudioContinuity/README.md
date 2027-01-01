@@ -7,13 +7,13 @@ rtk mkdir -p build/audio
 rtk clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined tools/AudioContinuity/test.cpp -o build/audio/test
 rtk ./build/audio/test
 rtk plutil -lint tools/AudioContinuity/Info.plist
-rtk clang++ -std=c++17 -Wall -Wextra -Werror -O2 -fmodules-cache-path=build/audio/cache -fmodules tools/AudioContinuity/main.mm -framework CoreAudio -framework IOKit -framework AVFoundation -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,tools/AudioContinuity/Info.plist -o build/audio/AudioContinuity
+rtk clang++ -std=c++17 -Wall -Wextra -Werror -O2 -fmodules-cache-path=build/audio/cache -fmodules tools/AudioContinuity/main.mm -framework CoreAudio -framework IOKit -framework CoreMediaIO -framework AVFoundation -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,tools/AudioContinuity/Info.plist -o build/audio/AudioContinuity
 ```
 
 ## Reserved sessions only
 
 1. Obtain explicit consent for the observer, microphone, USB/HAL metadata, Composer video and the specific transitions. Check global reservations in the fork, claim a single exclusive slot and confirm with the operator that no call or recording is active. Follow the [workflow](../../docs/roadmap/workflow.md) and [permission matrix](../../docs/roadmap/permissions.md). Stop if consent, coverage or setup is unclear. Never use a second controller.
-2. Start with Composer and other capture apps closed. Confirm one stock C1, fixed connection, lighting, non-personal moving target and a steady external 1 kHz tone at a comfortable level. Keep the sound source fixed throughout. Verify its actual deadline spans the trial and record its stop reason. A source outage invalidates attribution of a missing tone. Record selection, profile and pause for restoration. Do not warm up video, even for discovery. Do not reconnect, wake or reboot to manufacture a first start.
+2. Start with Composer and other capture apps closed. Confirm one stock C1, fixed connection, lighting, non-personal moving target and a steady external 1 kHz tone at a comfortable level. Keep the sound source fixed throughout. Verify its actual deadline spans the trial and record its stop reason. A source outage invalidates attribution of a missing tone. Record selection, profile and pause for restoration. Do not warm up video, even for discovery. In ordinary trials leave USB and power untouched. An operator-led reconnect requires a separate explicit request and the procedure below.
 3. Classify the next physical video start since USB enumeration as `first`, `subsequent` or `unknown`, and the input history as `held` since near enumeration, opened `later` or `unknown`. Use known history only. Record relative timing if available. Keep unknowns if automatic activation or hidden state makes order ambiguous. A preview or virtual client opening does not prove a new physical stream.
 4. Only then run `rtk bypass ./build/audio/AudioContinuity --reserved-c1 unknown unknown` in a terminal, replacing each classification when supported. The tool requires existing microphone authorization and never requests it. Stop on any prompt, loss, ambiguity, refusal or setup request. Never change permissions or install a utility to continue. Type `stop` or interrupt to abandon the observation.
 5. Keep Composer closed while the observer counts the initial zero prefix and reports the startup row through the first qualifying tone buffer. This buffer can contain both silence and tone. The first qualifying buffer must arrive within the initial observation window (12 s). Only subsequent buffers count toward the baseline. The same IOProc, expected sample position and receipt clock continue throughout. Any subsequent tone loss or any transport, timing or format fault stops the trial.
@@ -31,6 +31,17 @@ rtk clang++ -std=c++17 -Wall -Wextra -Werror -O2 -fmodules-cache-path=build/audi
 | `tail` | Enter after confirmed exit. Let the observer finish automatically after at least ten more seconds of signal. |
 
 Stop at the first failure. Restore selections, setting, profile, manual pause and app state. Confirm stock recovery only within consent and without overriding pause. Record unavailable checks. Release the slot in the issue even after an aborted trial. Never reopen or switch the observer to mask a failure. Keep only sanitized aggregates. Note the video evidence, skipped actions, requester and dialogs separately. A clean row covers only the observed interval. The operator must verify action coverage.
+
+## Operator-led first start after USB enumeration
+
+Only when specifically requested, reserve the C1 after confirming the idle window and operator consent for one disconnect and reconnect, passive USB/HAL and Core Media I/O metadata, microphone, tone and local Composer video. The operator handles the cable. Keep the same C1 and port. Never open video to check its state.
+
+1. With Composer closed and the C1 still attached, run `rtk bypass ./build/audio/AudioContinuity --reserved-first` in a terminal. Require the initial USB present and physical video idle message before asking for removal.
+2. Wait for the operator to disconnect the C1 alone. Require the USB absent message. Start the controlled tone and confirm it is active. Type `arm` while the C1 is absent. Only after acknowledgment ask the operator to reconnect. The passive wait expires after three minutes, or two minutes from arming. An input line other than the expected command aborts the wait.
+3. The tool polls for a different USB generation, waits up to ten seconds from detection for one matching audio input, and opens it once. It reports relative times from first USB observation. No audio stream spans deliberate removal. Do not retry if setup fails.
+4. Proceed with the ten-second gate and manual markers above. If video starts before the launch marker, stop. Check that the selected physical device reports running during the trial. A missing transition leaves first start unverified even if the UI indicates activity. Stop, restore and release as above.
+
+The observer reads `kCMIODevicePropertyDeviceIsRunningSomewhere` for the physical C1 model or exact USB name. It creates no video input. Polling begins after audio opens, roughly every 100 ms plus marker checks. Short activity or activity before the first sample may be missed. Report the first observed running edge, the scope of any blind interval and the launch marker separately. These values do not identify a process or prove fresh video.
 
 ## Optional Mac speaker stimulus
 

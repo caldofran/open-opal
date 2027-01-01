@@ -146,6 +146,28 @@ int main() {
     assert(tail.tenSeconds());
 
     USB pinned{1, 2, 3, 4, 5};
+    FirstStart cold{pinned[0]};
+    assert(!cold.returned(pinned, 0) && !cold.removed);
+    assert(!cold.returned({}, 25) && cold.removed);
+    assert(!cold.returned({6, 0, 0, 0, 0}, 100));
+    assert(cold.returned({6, 7, 8, 9, 10}, 200) && cold.seen == 100);
+    assert(cold.video(false, 220) && cold.video(false, 250));
+    assert(cold.launch(11000));
+    assert(cold.video(true, 11500) && cold.video(true, 11600));
+    assert(cold.starts == 1 && cold.firstRun == 11500);
+    assert(cold.video(false, 12000) && cold.video(true, 12100) && cold.starts == 2);
+    FirstStart stale{1};
+    stale.returned({}, 0);
+    assert(!stale.returned(pinned, 1) && stale.invalid);
+    FirstStart interrupted{1};
+    interrupted.returned({}, 0);
+    interrupted.returned({6}, 20);
+    assert(!interrupted.returned({}, 50) && interrupted.invalid);
+    FirstStart premature{1};
+    assert(!premature.launch(0));
+    assert(!premature.video(true, 1) && !premature.video(false, 2));
+    assert(!premature.launch(3));
+
     Row route;
     route.checkUSB(pinned, pinned);
     route.checkRoute(true);

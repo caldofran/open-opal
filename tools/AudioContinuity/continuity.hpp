@@ -105,6 +105,45 @@ public:
 
 using USB = std::array<uint64_t, 5>; // parent, UAC control/stream, UVC control/stream
 
+// Only an operator-coordinated trial can establish a new USB generation.
+// Keep the evidence of early video or a second USB interruption sticky.
+struct FirstStart {
+    uint64_t original, current = 0;
+    bool removed = false, invalid = false, running = false;
+    unsigned idle = 0, starts = 0;
+    double seen = NAN, launched = NAN, firstRun = NAN;
+
+    bool returned(const USB &ids, double ms) {
+        if (!ids[0]) {
+            if (current) invalid = true;
+            removed = true;
+            return false;
+        }
+        if (!removed) {
+            if (ids[0] != original) invalid = true;
+            return false;
+        }
+        if (ids[0] == original || (current && ids[0] != current)) invalid = true;
+        if (!current) {
+            current = ids[0];
+            seen = ms;
+        }
+        return !invalid && std::find(ids.begin(), ids.end(), 0) == ids.end();
+    }
+    bool video(bool active, double ms) {
+        if (active && std::isnan(launched)) invalid = true;
+        if (active && !running && ++starts == 1) firstRun = ms;
+        running = active;
+        if (!active && std::isnan(launched)) ++idle;
+        return !invalid;
+    }
+    bool launch(double ms) {
+        if (invalid || running || !idle || !current || !std::isnan(launched)) return false;
+        launched = ms;
+        return true;
+    }
+};
+
 struct Row {
     uint64_t frames = 0, missing = 0;
     unsigned buffers = 0, resets = 0, silent = 0, absent = 0, flags = 0;
