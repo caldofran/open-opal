@@ -6,6 +6,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/openopal-checks.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 bash scripts/check-synthetic.sh
+bash scripts/check-permissions.sh
 python3 tools/check_metrics.py
 bash scripts/check-settings.sh
 bash scripts/check-sink.sh

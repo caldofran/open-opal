@@ -478,6 +478,14 @@ private struct VirtualCameraControls: View {
                     .foregroundStyle(Opal.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .checking:
+            Note("Checking the virtual camera…", tone: .hint)
+        case .restartRequired:
+            Note("Restart your Mac to finish installing the virtual camera.", tone: .warning)
+        case .reopenRequired:
+            Note("Reopen Open Opal to use the updated virtual camera.", tone: .warning)
+        case .removing:
+            Note("Removing virtual camera…", tone: .hint)
         case .installing:
             Note("Installing…", tone: .warning)
         case .needsApproval:
@@ -496,17 +504,18 @@ private struct VirtualCameraControls: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button("Try again") { camera.installer.install() }
+            Button("Try again") { camera.launch.refreshPermissions() }
                 .buttonStyle(.quiet)
-        case .unknown:
+        case .unknown, .outdated:
             if !camera.installer.isIncludedInApp {
                 Note("This build supports camera controls and preview. Use a signed extension build to make the camera available to video apps.",
                      tone: .warning)
             } else {
                 Button {
-                    camera.installer.install()
+                    camera.launch.installExtension()
                 } label: {
-                    Label("Install virtual camera", systemImage: "arrow.down.circle")
+                    Label(camera.installer.status == .outdated ? "Update virtual camera" : "Install virtual camera",
+                          systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.glow)
             }

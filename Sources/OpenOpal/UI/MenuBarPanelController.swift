@@ -22,12 +22,14 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     private static let floatingMinSize = NSSize(width: 860, height: 440)
     /// Called whenever the controls are brought on screen.
     var onShow: (() -> Void)?
+    var onHide: (() -> Void)?
 
     func install(content: NSViewController) {
         let panel = ControlsPanel(
             contentRect: NSRect(origin: .zero, size: Self.dockedSize),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         self.panel = panel
+        panel.onHide = { [weak self] in self?.onHide?() }
         panel.title = "Open Opal"
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -257,6 +259,11 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
 }
 
 private final class ControlsPanel: NSPanel {
+    var onHide: (() -> Void)?
+    override func orderOut(_ sender: Any?) {
+        onHide?()
+        super.orderOut(sender)
+    }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }
