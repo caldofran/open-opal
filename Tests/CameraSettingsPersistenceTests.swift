@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Hardware-free regression test. Compile alongside CameraSettings.swift.
@@ -5,6 +6,7 @@ import Foundation
 struct CameraSettingsPersistenceTests {
     static func main() throws {
         checkColdConfigurationCompletion()
+        checkFraming()
         let preferences = MemoryPreferences()
         let initial = CameraSettings(preferences: preferences)
         precondition(initial.showStartupScreen && initial.startupScreenMirrored)
@@ -110,6 +112,33 @@ struct CameraSettingsPersistenceTests {
             precondition(fallback.brightness == 0 && fallback.lensPosition == 120 && !fallback.coldDirty)
         }
         print("Camera settings: passed persistence, defaults, invalid-data, and cold-boot completion checks")
+    }
+
+    private static func checkFraming() {
+        let settings = CameraSettings(preferences: MemoryPreferences())
+        let hd = CGSize(width: 1920, height: 1080)
+        let uhd = CGSize(width: 3840, height: 2160)
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        precondition(settings.framing.crop == full)
+        precondition(!settings.framing.upscales(input: hd, output: hd))
+        settings.framing.zoom = 2
+        precondition(settings.framing.crop == CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        precondition(settings.framing.upscales(input: hd, output: hd))
+        precondition(!settings.framing.upscales(input: uhd, output: hd))
+        settings.framing.zoom = 2.05
+        precondition(settings.framing.upscales(input: uhd, output: hd))
+        settings.framing.panX = 8
+        settings.framing.panY = -8
+        settings.framing.zoom = 7
+        precondition(settings.framing.crop == CGRect(x: 0.75, y: 0, width: 0.25, height: 0.25))
+        precondition(settings.framing.upscales(input: uhd, output: hd))
+        settings.framing.zoom = 0
+        precondition(settings.framing == ManualFraming())
+        settings.framing.zoom = 1.5
+        precondition(!settings.coldDirty)
+        settings.reset()
+        precondition(settings.framing.crop == full)
+        print("PASS: framing bounds, reset and upscaling")
     }
 
     private static func checkColdConfigurationCompletion() {
