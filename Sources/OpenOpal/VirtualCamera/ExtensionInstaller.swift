@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Observation
 import OSLog
@@ -13,7 +12,7 @@ private let log = Logger(subsystem: "com.openopal", category: "sysext")
 /// system owns its lifecycle — it runs even when this app doesn't.
 @Observable
 @MainActor
-final class ExtensionInstaller: NSObject {
+final class ExtensionInstaller: NSObject, PermissionProvider {
 
     static var extensionID: String? {
         guard let appID = Bundle.main.bundleIdentifier, !appID.isEmpty else { return nil }
@@ -32,38 +31,38 @@ final class ExtensionInstaller: NSObject {
 
     enum Status: Equatable {
         case unknown
+        case checking
+        case outdated
+        case restartRequired
+        case reopenRequired
         case installing
         case needsApproval
         case installed
         case failed(String)
+
+        var decision: PermissionCoordinator.Decision {
+            switch self {
+            case .installed: return .authorized
+            case .installing, .needsApproval, .checking: return .pending
+            case .restartRequired, .reopenRequired, .failed: return .unavailable
+            case .unknown, .outdated: return .undetermined
+            }
+        }
     }
 
     private(set) var status: Status = .unknown
 
-    /// Called when macOS finishes installing or replacing the extension. A
-    /// replaced extension is a new device, so whoever was feeding the old one
-    /// has to find it again.
-    var onActivated: (() -> Void)?
-
-    /// Called just before an installed extension is replaced. The app lets go
-    /// of the old one here, so macOS is not asked to stop an extension that
-    /// this app is still feeding.
-    var onWillReplace: (() -> Void)?
+    private var lookup: OSSystemExtensionRequest?
+    private var activation: OSSystemExtensionRequest?
+    private var lookupID: ObjectIdentifier? { lookup.map(ObjectIdentifier.init) }
+    private var activationID: ObjectIdentifier? { activation.map(ObjectIdentifier.init) }
+    private var completion: (@MainActor () -> Void)?
     private var isReplacing = false
+    var onUnavailable: (() -> Void)?
 
-    /// Start the app again, as a fresh process.
-    ///
-    /// A process that was running while the extension was replaced never sees
-    /// the new camera: CoreMediaIO keeps the old, dead one in its device list.
-    /// A fresh process sees the new one at once, so the picture would
-    /// otherwise stay off in other apps until the user quit and reopened.
-    private func relaunch() {
-        log.notice("starting the app again so it can see the replaced camera extension")
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundleURL.path]
-        try? task.run()
-        NSApplication.shared.terminate(nil)
+    var decision: PermissionCoordinator.Decision {
+        if status == .unknown && !isIncludedInApp { return .unavailable }
+        return status.decision
     }
 
     /// What the app can actually see, from inside its own process. macOS reports
@@ -111,37 +110,47 @@ final class ExtensionInstaller: NSObject {
         for line in out { log.info("\(line, privacy: .public)") }
     }
 
-    func install() {
-        guard let extensionID = Self.extensionID else {
-            status = .failed("The app bundle identifier is missing.")
+    func request(_ finished: @escaping @MainActor () -> Void) {
+        guard let extensionID = Self.extensionID, decision == .undetermined, activation == nil else {
+            finished()
             return
         }
-        guard isIncludedInApp else {
-            status = .failed("This build does not include the virtual camera extension.")
-            return
-        }
-        diagnose()
+        lookup = nil
+        completion = finished
+        isReplacing = status == .outdated
         status = .installing
+        onUnavailable?()
         let request = OSSystemExtensionRequest.activationRequest(
             forExtensionWithIdentifier: extensionID, queue: .main)
+        activation = request
         request.delegate = self
         OSSystemExtensionManager.shared.submitRequest(request)
     }
 
-    /// Replace the installed extension if it is not the one in this app.
-    ///
-    /// macOS copies the extension out of the app once, at install, and never
-    /// looks again. So a newer app kept talking to whatever extension was
-    /// installed first: one Mac ran a four-month-old extension that could not
-    /// say whether anything was watching the camera, and the app sent it every
-    /// frame for nothing. Call this at launch. It does nothing when no extension
-    /// is installed, because installing one is the user's choice.
-    func updateIfOutdated() {
-        guard let extensionID = Self.extensionID, isIncludedInApp, status != .installing else { return }
+    /// A properties lookup never submits an activation. A new lookup replaces
+    /// any unanswered one, so returning from Settings can recover a lost reply.
+    func refresh() {
+        guard let extensionID = Self.extensionID, isIncludedInApp,
+              status != .restartRequired, status != .reopenRequired else { return }
+        switch status {
+        case .unknown, .outdated, .failed: status = .checking
+        default: break
+        }
         let request = OSSystemExtensionRequest.propertiesRequest(
             forExtensionWithIdentifier: extensionID, queue: .main)
+        lookup = request
         request.delegate = self
         OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    private func finish(_ result: Status) {
+        activation = nil
+        lookup = nil
+        status = result
+        if status != .installed { onUnavailable?() }
+        let finished = completion
+        completion = nil
+        finished?()
     }
 
     /// Version and build of the extension inside this app.
@@ -154,67 +163,61 @@ final class ExtensionInstaller: NSObject {
               let build = info["CFBundleVersion"] as? String else { return nil }
         return (short, build)
     }
-
-    func uninstall() {
-        guard let extensionID = Self.extensionID else {
-            status = .failed("The app bundle identifier is missing.")
-            return
-        }
-        let request = OSSystemExtensionRequest.deactivationRequest(
-            forExtensionWithIdentifier: extensionID, queue: .main)
-        request.delegate = self
-        OSSystemExtensionManager.shared.submitRequest(request)
-    }
 }
 
+// Both request kinds use the main queue. Check identity before every state
+// change, including approval notifications that arrive after completion.
 extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
-
     nonisolated func request(_ request: OSSystemExtensionRequest,
                              actionForReplacingExtension existing: OSSystemExtensionProperties,
                              withExtension ext: OSSystemExtensionProperties)
         -> OSSystemExtensionRequest.ReplacementAction {
-        // Always upgrade to the copy in this bundle.
-        .replace
+        let id = ObjectIdentifier(request)
+        return MainActor.assumeIsolated {
+            guard activationID == id else { return .cancel }
+            isReplacing = true
+            return .replace
+        }
     }
 
-    /// The answer to `updateIfOutdated`: what macOS has installed.
     nonisolated func request(_ request: OSSystemExtensionRequest,
                              foundProperties properties: [OSSystemExtensionProperties]) {
-        let installed = properties
-            .filter { $0.isEnabled && !$0.isUninstalling }
-            .map { (short: $0.bundleShortVersion, build: $0.bundleVersion) }
-        Task { @MainActor in
-            guard let installed = installed.first, let bundled = self.bundledVersion else { return }
-            guard installed != bundled else {
-                log.info("system extension is current (\(bundled.short, privacy: .public)/\(bundled.build, privacy: .public))")
-                // Without this the panel went on offering to install a camera
-                // that was already installed and working.
-                self.status = .installed
-                return
+        let id = ObjectIdentifier(request)
+        let current = properties.filter { !$0.isUninstalling }
+        let pending = current.contains(where: { $0.isAwaitingUserApproval })
+        let enabled = current.filter { $0.isEnabled }.map { ($0.bundleShortVersion, $0.bundleVersion) }
+        MainActor.assumeIsolated {
+            guard lookupID == id else { return }
+            lookup = nil
+            if pending {
+                status = .needsApproval
+                onUnavailable?()
+            } else if let bundled = bundledVersion, enabled.contains(where: { $0 == bundled }) {
+                finish(activation != nil && isReplacing ? .reopenRequired : .installed)
+            } else if activation == nil {
+                finish(enabled.isEmpty ? .unknown : .outdated)
             }
-            log.notice("replacing system extension \(installed.short, privacy: .public)/\(installed.build, privacy: .public) with \(bundled.short, privacy: .public)/\(bundled.build, privacy: .public)")
-            self.status = .installing
-            self.isReplacing = true
-            self.onWillReplace?()
-            try? await Task.sleep(for: .seconds(1))
-            self.install()
         }
     }
 
     nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-        Task { @MainActor in
-            log.info("system extension awaiting approval in System Settings")
-            self.status = .needsApproval
+        let id = ObjectIdentifier(request)
+        MainActor.assumeIsolated {
+            guard activationID == id else { return }
+            status = .needsApproval
         }
     }
 
     nonisolated func request(_ request: OSSystemExtensionRequest,
                              didFinishWithResult result: OSSystemExtensionRequest.Result) {
-        Task { @MainActor in
-            log.info("system extension activated (result \(result.rawValue))")
-            self.status = .installed
-            self.onActivated?()
-            if self.isReplacing { self.relaunch() }
+        let id = ObjectIdentifier(request)
+        MainActor.assumeIsolated {
+            guard activationID == id else { return }
+            if result == .willCompleteAfterReboot {
+                finish(.restartRequired)
+            } else {
+                finish(isReplacing ? .reopenRequired : .installed)
+            }
         }
     }
 
@@ -242,11 +245,17 @@ extension ExtensionInstaller: OSSystemExtensionRequestDelegate {
         default: meaning = "code \(ns.code)"
         }
 
-        Task { @MainActor in
+        let id = ObjectIdentifier(request)
+        MainActor.assumeIsolated {
+            guard activationID == id || lookupID == id else { return }
+            if lookupID == id && activation != nil {
+                lookup = nil
+                return
+            }
             log.error("sysext failed [\(ns.domain, privacy: .public) code=\(ns.code) — \(meaning, privacy: .public)]: \(error.localizedDescription, privacy: .public)")
             self.diagnose()
             self.diagnostics.insert("error \(ns.code): \(meaning)", at: 0)
-            self.status = .failed(error.localizedDescription)
+            finish(.failed(error.localizedDescription))
         }
     }
 }

@@ -155,6 +155,10 @@ struct LiveStatus: View {
                 ? Line("virtual", "Virtual camera not running. Restart your Mac.", limit: true)
                 : Line("virtual", camera.feeder.connected ? "Virtual camera live" : "Virtual camera starting",
                        on: camera.feeder.connected)
+        case .checking:      virtual = Line("virtual", "Checking virtual camera")
+        case .outdated:      virtual = Line("virtual", "Virtual camera update available", limit: true)
+        case .restartRequired: virtual = Line("virtual", "Restart Mac to finish installation", limit: true)
+        case .reopenRequired: virtual = Line("virtual", "Reopen Open Opal to finish update", limit: true)
         case .installing:    virtual = Line("virtual", "Virtual camera installing")
         case .needsApproval: virtual = Line("virtual", "Virtual camera needs approval", limit: true)
         case .failed:        virtual = Line("virtual", "Virtual camera failed", limit: true)

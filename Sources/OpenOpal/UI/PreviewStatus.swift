@@ -44,6 +44,21 @@ struct PreviewStatus: View {
 
     @ViewBuilder
     private var connection: some View {
+        if camera.permissions.active[.camera] == nil {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("DepthAI takes over the C1 and disconnects its microphone.")
+                    .font(Opal.label)
+                    .foregroundStyle(Opal.text)
+                Button("Start DepthAI camera") { camera.startCamera() }
+                    .buttonStyle(.glow)
+            }
+        } else {
+            connectionStatus
+        }
+    }
+
+    @ViewBuilder
+    private var connectionStatus: some View {
         switch camera.device.state {
         case .searching, .connecting:
             VStack(alignment: .leading, spacing: 14) {

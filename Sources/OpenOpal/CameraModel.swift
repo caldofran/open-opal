@@ -19,13 +19,20 @@ final class CameraModel {
     /// Virtual camera: system-extension installer and the sink feeder. The
     /// feeder polls for the device — the extension may activate minutes after
     /// install, or already be running from a previous launch.
-    let installer = ExtensionInstaller()
+    let installer: ExtensionInstaller
+    let permissions: PermissionCoordinator
     let autoLaunch = AutoLaunchController()
     let feeder = VirtualCameraFeeder()
     private var feederPollStarted = false
     private var isStarting = false
 
     init() {
+        let installer = ExtensionInstaller()
+        self.installer = installer
+        permissions = PermissionCoordinator(providers: [
+            .camera: DirectUSBIntent(), .cameraExtension: installer
+        ])
+        installer.onUnavailable = { [feeder] in feeder.disconnect() }
         device.onDisconnect = { [weak self] in
             self?.resetCaptureTracking()
         }
@@ -88,9 +95,26 @@ final class CameraModel {
         configureFrameDelivery()
     }
 
-    func start() async {
-        // A launch request can reopen the window while a previous window task
-        // is still booting the camera. There must only be one USB open in flight.
+    func refreshPermissions() {
+        installer.refresh()
+        permissions.refresh()
+    }
+
+    func installExtension() {
+        permissions.activate(.cameraExtension, start: { _ in }, stop: { [feeder] in feeder.disconnect() })
+    }
+
+    func startCamera() {
+        permissions.activate(.camera) { [weak self] id in
+            Task { @MainActor in
+                guard let self, self.permissions.active[.camera] == id else { return }
+                await self.start()
+            }
+        } stop: { [weak self] in self?.device.disconnect() }
+    }
+
+    private func start() async {
+        // There must only be one USB open in flight.
         guard !isStarting, !isRebooting, !device.state.isLive else { return }
         isStarting = true
         defer { isStarting = false }
@@ -108,14 +132,10 @@ final class CameraModel {
 
         if !feederPollStarted {
             feederPollStarted = true
-            // The feeder's poll below reconnects within a few seconds.
-            installer.onActivated = { [feeder] in feeder.disconnect() }
-            installer.onWillReplace = { [feeder] in feeder.disconnect() }
-            installer.updateIfOutdated()
             Task { [feeder, installer] in
                 while true {
                     // Leave the old extension alone while it is being replaced.
-                    if installer.status != .installing { feeder.connectIfNeeded() }
+                    if installer.status == .installed { feeder.connectIfNeeded() }
                     try? await Task.sleep(for: .seconds(3))
                 }
             }
@@ -254,10 +274,13 @@ final class CameraModel {
         }
     }
 
-    func stop() { device.shutdown() }
+    func stop() {
+        permissions.cancelPending()
+        device.shutdown()
+    }
 
     func reconnect() async {
-        guard !isStarting, !isRebooting, !device.isConnecting else { return }
+        guard permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
         // A fresh pipeline starts in the chosen focus mode, so no click is held.
         focusHeld = false
         isRebooting = true
@@ -385,7 +408,7 @@ final class CameraModel {
 
     /// Cold settings changed; reboot the pipeline to pick them up.
     func applyColdChanges() async {
-        guard !isStarting, !isRebooting, !device.isConnecting else { return }
+        guard permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
         isRebooting = true
         defer { isRebooting = false }
         await device.rebuildPipeline(settings: settings)

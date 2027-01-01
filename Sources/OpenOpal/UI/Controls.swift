@@ -478,6 +478,15 @@ private struct VirtualCameraControls: View {
                     .foregroundStyle(Opal.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .checking:
+            Note("Checking the virtual camera…", tone: .hint)
+        case .outdated:
+            Button("Update virtual camera") { camera.installExtension() }
+                .buttonStyle(.quiet)
+        case .restartRequired:
+            Note("Restart your Mac to finish installing the virtual camera.", tone: .warning)
+        case .reopenRequired:
+            Note("Reopen Open Opal to use the updated virtual camera.", tone: .warning)
         case .installing:
             Note("Installing…", tone: .warning)
         case .needsApproval:
@@ -496,20 +505,30 @@ private struct VirtualCameraControls: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button("Try again") { camera.installer.install() }
-                .buttonStyle(.quiet)
         case .unknown:
             if !camera.installer.isIncludedInApp {
                 Note("This build supports camera controls and preview. Use a signed extension build to make the camera available to video apps.",
                      tone: .warning)
             } else {
                 Button {
-                    camera.installer.install()
+                    camera.installExtension()
                 } label: {
                     Label("Install virtual camera", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.glow)
             }
+        }
+        switch camera.installer.status {
+        case .checking, .installing, .needsApproval, .failed:
+            Button("Check status") { camera.refreshPermissions() }
+                .buttonStyle(.quiet)
+        default:
+            EmptyView()
+        }
+        if camera.permissions.isPending(.cameraExtension) {
+            Button("Stop waiting") { camera.permissions.cancel(.cameraExtension) }
+                .buttonStyle(.quiet)
+                .help("An installation already submitted to macOS can still complete.")
         }
     }
 }
