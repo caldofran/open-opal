@@ -57,6 +57,42 @@ struct RenderChecks {
     }
 
     @MainActor
+    static func checkSyntheticChart(settings: CameraSettings) throws {
+        let source = try SyntheticFrameSource(width: 320, height: 180)
+        source.start()
+        defer { source.stop() }
+        let renderer = BokehRenderer()!
+        let converter = VirtualCameraFrameConverter()
+        for _ in 0..<2 {
+            let input = try source.nextFrame().pixelBuffer
+            let output = renderer.render(pixelBuffer: input, settings: RenderSettings(settings),
+                                         captureGeneration: renderer.captureGeneration)!
+            let preview = texturePixels(output.texture)
+            require(preview == pixels(output.pixelBuffer), "Preview and feeder disagree on chart pixels")
+            let converted = converter.convert(output.pixelBuffer)!
+            require(CVPixelBufferGetWidth(converted) == 1920 && CVPixelBufferGetHeight(converted) == 1080,
+                    "Feeder must scale chart to 1080p")
+            let sink = pixels(converted)
+            require(CVPixelBufferLockBaseAddress(input, .readOnly) == kCVReturnSuccess, "Chart lock")
+            defer { CVPixelBufferUnlockBaseAddress(input, .readOnly) }
+            let y = CVPixelBufferGetBaseAddressOfPlane(input, 0)!.assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(input, 0)
+            // Sample the centers of the 10-pixel glyph cells and the four corner marks.
+            for row in Swift.stride(from: 10, to: 180, by: 10) {
+                for x in Swift.stride(from: 10, to: 320, by: 10) {
+                    let level = Int((Double(Int(y[row * stride + x]) - 16) * 255 / 219).rounded())
+                    let previewOffset = (row * 320 + x) * 4
+                    let sinkOffset = ((row * 6 + 3) * 1920 + x * 6 + 3) * 4
+                    require(abs(Int(preview[previewOffset]) - level) <= 1 &&
+                            abs(Int(sink[sinkOffset]) - level) <= 2,
+                            "Chart moved or changed at (\(x), \(row))")
+                }
+            }
+        }
+        print("PASS: upright counter through Metal and the 1080p feeder converter")
+    }
+
+    @MainActor
     static func checkNeutralRamp(settings: CameraSettings) {
         let width = 220, height = 2
         let input = nv12(width: width, height: height)
@@ -460,13 +496,14 @@ struct RenderChecks {
     }
 
     @MainActor
-    static func main() async {
+    static func main() async throws {
         let domain = "com.openopal.render-checks.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: domain)!
         defer { preferences.removePersistentDomain(forName: domain) }
         let settings = CameraSettings(preferences: preferences)
         settings.bokehEnabled = false
         settings.shadowLift = 0
+        try checkSyntheticChart(settings: settings)
         checkNeutralRamp(settings: settings)
         checkOwnedOutput(settings: settings)
         checkAnalysisStorage()

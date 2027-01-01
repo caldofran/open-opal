@@ -15,6 +15,8 @@ xcrun swiftc -swift-version 6 -target arm64-apple-macosx14.0 -parse-as-library \
     "$ROOT/Sources/OpenOpal/Render/MatteProvider.swift" \
     "$ROOT/Sources/OpenOpal/Render/AnalysisTexturePool.swift" \
     "$ROOT/Sources/OpenOpal/Camera/CameraSettings.swift" \
+    "$ROOT/Sources/OpenOpal/VirtualCamera/VirtualCameraFrameConverter.swift" \
+    "$ROOT"/tools/VideoFixtures/*.swift \
     "$ROOT/tools/render_checks.swift" \
     -o "$WORK/render-checks"
 "$WORK/render-checks"

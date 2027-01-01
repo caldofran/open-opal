@@ -32,6 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check synthetic video without the camera SDK
+        run: bash scripts/check-synthetic.sh
+
       - name: Install build tools
         run: brew install cmake ninja xcodegen
 
