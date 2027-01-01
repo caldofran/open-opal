@@ -19,24 +19,19 @@ final class CameraModel {
     /// Virtual camera: system-extension installer and the sink feeder. The
     /// feeder polls for the device — the extension may activate minutes after
     /// install, or already be running from a previous launch.
-    let installer: ExtensionInstaller
-    let permissions: PermissionCoordinator
+    @ObservationIgnored private(set) lazy var launch = HostLaunch(
+        system: MacExtensionSystem(), arguments: ProcessInfo.processInfo.arguments,
+        startCamera: { [weak self] in await self?.start() },
+        stopCamera: { [weak self] in self?.device.disconnect() },
+        connectFeeder: { [feeder] in feeder.connectIfNeeded() },
+        disconnectFeeder: { [feeder] in feeder.disconnect() })
+    var installer: ExtensionInstaller { launch.installer }
     let autoLaunch = AutoLaunchController()
     let feeder = VirtualCameraFeeder()
     private var feederPollStarted = false
     private var isStarting = false
 
     init() {
-        let installer = ExtensionInstaller()
-        self.installer = installer
-        permissions = PermissionCoordinator(providers: [
-            .camera: DirectUSBIntent(), .cameraExtension: installer
-        ])
-        installer.onUnavailable = { [feeder] in feeder.disconnect() }
-        installer.onUpdateNeeded = { [weak self] in self?.installExtension(origin: .launch) }
-        installer.wantsActivation = { [weak permissions] in
-            permissions?.isPending(.cameraExtension) == true
-        }
         device.onDisconnect = { [weak self] in
             self?.resetCaptureTracking()
         }
@@ -99,28 +94,6 @@ final class CameraModel {
         configureFrameDelivery()
     }
 
-    func refreshPermissions() {
-        installer.refresh()
-        permissions.refresh()
-    }
-
-    func installExtension(origin: PermissionCoordinator.Origin = .panel) {
-        permissions.activate(.cameraExtension, origin: origin) { [weak self] _ in
-            guard let self, !self.permissions.isPaused else { return }
-            self.installer.relaunchIfReplaced()
-        } stop: { [feeder] in feeder.disconnect() }
-    }
-
-    func startAtLaunch() {
-        refreshPermissions()
-        permissions.activate(.camera, origin: .launch) { [weak self] id in
-            Task { @MainActor in
-                guard let self, self.permissions.active[.camera] == id else { return }
-                await self.start()
-            }
-        } stop: { [weak self] in self?.device.disconnect() }
-    }
-
     private func start() async {
         // There must only be one USB open in flight.
         guard !isStarting, !isRebooting, !device.state.isLive else { return }
@@ -140,10 +113,9 @@ final class CameraModel {
 
         if !feederPollStarted {
             feederPollStarted = true
-            Task { [feeder, installer] in
-                while true {
-                    // Leave the old extension alone while it is being replaced.
-                    if installer.status.canPollFeeder { feeder.connectIfNeeded() }
+            Task { [weak launch] in
+                while let launch {
+                    launch.pollFeeder()
                     try? await Task.sleep(for: .seconds(3))
                 }
             }
@@ -282,13 +254,10 @@ final class CameraModel {
         }
     }
 
-    func stop() {
-        permissions.cancelPending()
-        device.shutdown()
-    }
+    func stop() { device.shutdown() }
 
     func reconnect() async {
-        guard permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
+        guard launch.permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
         // A fresh pipeline starts in the chosen focus mode, so no click is held.
         focusHeld = false
         isRebooting = true
@@ -416,7 +385,7 @@ final class CameraModel {
 
     /// Cold settings changed; reboot the pipeline to pick them up.
     func applyColdChanges() async {
-        guard permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
+        guard launch.permissions.active[.camera] != nil, !isStarting, !isRebooting, !device.isConnecting else { return }
         isRebooting = true
         defer { isRebooting = false }
         await device.rebuildPipeline(settings: settings)

@@ -504,7 +504,7 @@ private struct VirtualCameraControls: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button("Try again") { camera.refreshPermissions() }
+            Button("Try again") { camera.launch.refreshPermissions() }
                 .buttonStyle(.quiet)
         case .unknown, .outdated:
             if !camera.installer.isIncludedInApp {
@@ -512,7 +512,7 @@ private struct VirtualCameraControls: View {
                      tone: .warning)
             } else {
                 Button {
-                    camera.installExtension()
+                    camera.launch.installExtension()
                 } label: {
                     Label(camera.installer.status == .outdated ? "Update virtual camera" : "Install virtual camera",
                           systemImage: "arrow.down.circle")
