@@ -56,7 +56,7 @@ inline Block analyze(const float *samples, unsigned frames, double ms, double st
     return b;
 }
 
-// Closed-app diagnostic only. Never clears a failed row or enables launch.
+// Aggregate startup observations without retaining samples.
 struct Startup {
     double first = NAN, last = NAN, firstTone = NAN, maxInterval = 0;
     uint64_t zeroFrames = 0;
@@ -182,6 +182,24 @@ public:
         first = NAN;
         // Preserve the last receipt and expected sample position across every edge.
         if (now < last) row.note(Fault::uncertain);
+    }
+};
+// End startup after the first qualifying buffer, which may contain a zero prefix.
+// Only subsequent complete buffers count toward the stable ten-second baseline.
+struct Baseline {
+    Startup onset;
+    Row initial;
+    bool started = false;
+
+    void receive(Timeline &trace, Block b) {
+        trace.receive(b);
+        if (started) return;
+        onset.receive(b);
+        if (b.signal != Signal::tone || trace.row.flags || trace.row.resets || trace.row.missing)
+            return;
+        initial = trace.row;
+        trace.mark(b.ms); // preserve next expected position and last receipt
+        started = true;
     }
 };
 } // namespace audio

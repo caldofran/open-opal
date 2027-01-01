@@ -91,11 +91,15 @@ static bool authorized() {
     return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
 }
 
-static void drain(Timeline &trace, Startup *startup) {
+static void drain(Timeline &trace, Startup *startup, Baseline &gate) {
     Block b;
     while (queue.pop(b)) {
-        trace.receive(b);
-        if (startup) startup->receive(b);
+        if (startup) {
+            trace.receive(b);
+            startup->receive(b);
+        } else {
+            gate.receive(trace, b);
+        }
     }
     trace.row.flags |= alerts.load();
 }
@@ -109,6 +113,7 @@ static int observe(bool diagnostic) {
     stock.check(initial);
     Session session;
     Startup startup;
+    Baseline gate;
     double begin = now();
     Timeline trace(begin);
     if (initial.flags || cancelled || !authorized() || !session.start()) {
@@ -120,7 +125,7 @@ static int observe(bool diagnostic) {
     std::cout << "48000 Hz stereo, physical 24-bit PCM, callback float32. "
               << (diagnostic ? "Startup only. Keep Composer closed." : "Wait for baseline.") << std::endl;
     double nextCheck = 0;
-    bool ready = false;
+    bool ready = false, reported = false;
     while (!cancelled) {
         pollfd console{STDIN_FILENO, POLLIN, 0};
         int status = poll(&console, 1, 20);
@@ -135,7 +140,7 @@ static int observe(bool diagnostic) {
             stock.check(trace.row);
             nextCheck = now() + 100;
         }
-        drain(trace, diagnostic ? &startup : nullptr);
+        drain(trace, diagnostic ? &startup : nullptr, gate);
         double edge = now();
         auto row = trace.snapshot(edge);
         if (row.flags || row.missing || row.resets) break;
@@ -147,6 +152,18 @@ static int observe(bool diagnostic) {
                 break;
             }
             continue;
+        }
+        if (!gate.started) {
+            if (edge - begin >= 12000) break;
+            if (status) std::cout << "Waiting for signal. Marker rejected." << std::endl;
+            continue;
+        }
+        if (!reported) {
+            print("startup", gate.initial);
+            std::cout << "leading_zero_frames=" << gate.onset.zeroFrames
+                      << " first_tone_ms=" << gate.onset.firstTone
+                      << " Waiting for ten seconds of stable tone." << std::endl;
+            reported = true;
         }
         if (row.outcome() == Outcome::failed) break;
         if (!ready && trace.tenSeconds() && (phase == "closed" || phase == "tail")) {
@@ -172,7 +189,7 @@ static int observe(bool diagnostic) {
     double stopped = now();
     if (authorized()) {
         stock.check(trace.row);
-        drain(trace, diagnostic ? &startup : nullptr);
+        drain(trace, diagnostic ? &startup : nullptr, gate);
     }
     else trace.row.note(Fault::uncertain);
     if ((!complete || cancelled) && trace.row.outcome() != Outcome::failed) trace.row.note(Fault::uncertain);
@@ -185,7 +202,8 @@ static int observe(bool diagnostic) {
                   << " lost_after_tone=" << startup.lost << " callback_max_ms=" << startup.maxInterval
                   << " stop_tail_ms=" << stopped - startup.last << std::endl;
     }
-    print(phase, final);
+    if (!diagnostic && !reported && gate.started) print("startup", gate.initial);
+    print(!diagnostic && !gate.started ? "startup" : phase, final);
     return final.outcome() == Outcome::clean ? 0 : 1;
 }
 

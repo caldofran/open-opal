@@ -81,6 +81,41 @@ int main() {
     assert(closed.row.frames == 572416 && closed.row.silent == 36 && !closed.row.missing);
     assert(closed.row.outcome() == Outcome::failed && !closed.tenSeconds());
 
+    // A single sample clock spans startup, stable baseline and launch.
+    Timeline stream(0);
+    Baseline gate;
+    for (unsigned i = 0; i < 36; ++i)
+        gate.receive(stream, {100 + i*11.0, i*512.0, 512, Signal::silent, 512});
+    gate.receive(stream, {496, 18432, 512, Signal::tone, 324});
+    assert(gate.started && gate.onset.zeroFrames == 18756);
+    assert(gate.initial.silent == 36 && gate.initial.frames == 18944 && !stream.row.buffers);
+    for (int i = 0; i < 1000; ++i) gate.receive(stream, block(507 + 10*i, 18944 + 480*i));
+    assert(!stream.tenSeconds() && stream.row.frames == 480000);
+    gate.receive(stream, block(10507, 498944));
+    assert(stream.tenSeconds() && accepts("closed", "launch", stream.tenSeconds()));
+    stream.mark(10508);
+    gate.receive(stream, block(10517, 499425));
+    assert(stream.row.missing == 1);
+
+    for (auto fault : {Fault::route, Fault::format, Fault::overload}) {
+        Timeline bad(0);
+        Baseline rejected;
+        bad.row.note(fault);
+        rejected.receive(bad, block(10, 0));
+        assert(!rejected.started && bad.row.has(fault));
+    }
+    Timeline broken(0);
+    Baseline rejected;
+    rejected.receive(broken, {10, 0, 480, Signal::silent, 480});
+    rejected.receive(broken, block(20, 481));
+    assert(!rejected.started && broken.row.missing == 1);
+    Timeline unstable(0);
+    Baseline fixed;
+    fixed.receive(unstable, block(10, 0));
+    fixed.receive(unstable, {20, 480, 480, Signal::silent, 480});
+    for (int i = 0; i <= 1000; ++i) fixed.receive(unstable, block(30 + 10*i, 960 + 480*i));
+    assert(fixed.started && unstable.row.silent == 1 && !unstable.tenSeconds());
+
     Timeline trace(0);
     for (int i = 0; i < 1000; ++i) trace.receive(block(10*i, 480*i));
     assert(!trace.tenSeconds());
