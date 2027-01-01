@@ -5,6 +5,7 @@ enum ExtensionRequestKind { case lookup, activate, remove }
 
 @MainActor
 protocol ExtensionRequest: AnyObject {
+    var id: ObjectIdentifier { get }
     func submit(to installer: ExtensionInstaller)
 }
 
@@ -89,8 +90,8 @@ final class ExtensionInstaller: NSObject, PermissionProvider {
 
     private var lookup: (any ExtensionRequest)?
     private var operation: (any ExtensionRequest)?
-    private var lookupID: ObjectIdentifier? { lookup.map(ObjectIdentifier.init) }
-    private var operationID: ObjectIdentifier? { operation.map(ObjectIdentifier.init) }
+    private var lookupID: ObjectIdentifier? { lookup?.id }
+    private var operationID: ObjectIdentifier? { operation?.id }
     private var completion: (@MainActor () -> Void)?
     private var waitingForDrain = false
     private var isReplacing = false

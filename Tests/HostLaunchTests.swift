@@ -1,44 +1,28 @@
 import SwiftUI
+import SystemExtensions
 
 /// Only the OS boundary is fake. Drive the same callbacks as the macOS delegate.
 @MainActor
 private final class FakeSystem: ExtensionSystem {
-    final class Request: ExtensionRequest {
-        let kind: ExtensionRequestKind
-        weak var owner: FakeSystem?
-        weak var receiver: ExtensionInstaller?
-
-        init(_ kind: ExtensionRequestKind, owner: FakeSystem) {
-            self.kind = kind
-            self.owner = owner
-        }
-
-        func submit(to installer: ExtensionInstaller) {
-            receiver = installer
-            owner?.requests.append(self)
-            owner?.events.append(kind == .lookup ? "lookup" : "submit")
-        }
-
-        func send(_ event: ExtensionInstaller.Event) {
-            receiver?.receive(event, from: ObjectIdentifier(self))
-        }
-
-        func replace() -> Bool {
-            receiver?.allowReplacement(from: ObjectIdentifier(self)) == true
-        }
-    }
-
     var isIncludedInApp = true
     var bundledVersion: (String, String)? = ("1", "2")
-    var requests: [Request] = []
     var events: [String] = []
     var reopenArguments: [String] = []
     var drain: (@MainActor () -> Void)?
-    var lookups: [Request] { requests.filter { $0.kind == .lookup } }
-    var activations: [Request] { requests.filter { $0.kind == .activate } }
+    var lookups: [OSSystemExtensionRequest] = []
+    var activations: [OSSystemExtensionRequest] = []
+    var removals: [OSSystemExtensionRequest] = []
 
     func makeRequest(_ kind: ExtensionRequestKind) -> (any ExtensionRequest)? {
-        Request(kind, owner: self)
+        MacExtensionSystem.makeRequest(kind, identifier: "test.offline.camera") { [weak self] request in
+            precondition(request.identifier == "test.offline.camera" && request.delegate != nil)
+            self?.events.append(kind == .lookup ? "lookup" : "submit")
+            switch kind {
+            case .lookup: self?.lookups.append(request)
+            case .activate: self?.activations.append(request)
+            case .remove: self?.removals.append(request)
+            }
+        }
     }
 
     func afterFeederDrain(_ submit: @escaping @MainActor () -> Void) {
@@ -76,13 +60,16 @@ extension AppDelegate.Host {
 @MainActor
 enum HostLaunchTests {
     private static let notification = Notification(name: Notification.Name("Synthetic lifecycle"))
-    private static let old = ExtensionInstaller.Event.properties(enabled: [("1", "1")], pending: false)
-    private static let current = ExtensionInstaller.Event.properties(enabled: [("1", "2")], pending: false)
-    private static let missing = ExtensionInstaller.Event.properties(enabled: [], pending: false)
+    private static let old = Reply.properties([Properties("1")])
+    private static let current = Reply.properties([Properties("2")])
+    private static let missing = Reply.properties([])
+    private static let pending = Reply.properties([Properties("1"), Properties("2", enabled: false, pending: true)])
 
     static func run() async {
+        try! MacExtensionSystemTests.bundle()
         await startup()
         await lookup()
+        await callbackResults()
         await replacement()
         await recheckDuringDrain()
         await revalidation()
@@ -145,17 +132,21 @@ enum HostLaunchTests {
         let local = absent.host()
         await local.startAtLaunch()?.value
         local.installExtension()
-        precondition(absent.events == ["start"] && absent.requests.isEmpty)
+        precondition(absent.events == ["start"])
 
-        for (enabled, pending, expected) in [
-            ([], false, Status.unknown), ([("1", "2")], false, .installed),
-            ([("1", "1"), ("1", "2")], false, .installed),
-            ([("1", "1")], true, .needsApproval), ([("0", "2")], false, .installing)
+        for (reply, expected) in [
+            (missing, Status.unknown), (current, .installed), (pending, .needsApproval),
+            (.properties([Properties("1"), Properties("2")]), .installed),
+            (.properties([Properties("2", version: "0")]), .installing),
+            (.properties([Properties("1", enabled: false)]), .unknown),
+            (.properties([Properties("1", uninstalling: true)]), .unknown),
+            (.properties([Properties("1", pending: true, uninstalling: true), Properties("2")]), .installed),
+            (.properties([Properties("1"), Properties("2", enabled: false)]), .installing)
         ] {
             let system = FakeSystem()
             let host = system.host()
             await host.startAtLaunch()?.value
-            system.lookups[0].send(.properties(enabled: enabled, pending: pending))
+            system.lookups[0].send(reply)
             precondition(host.installer.status == expected)
             system.advance()
             let count = expected == .installing ? 1 : 0
@@ -180,6 +171,36 @@ enum HostLaunchTests {
         }
     }
 
+    private static func callbackResults() async {
+        let system = FakeSystem()
+        let host = system.host()
+        await host.startAtLaunch()?.value
+        system.lookups[0].send(missing)
+        host.installExtension()
+        let first = system.activations[0]
+        first.send(.completed)
+        host.installer.uninstall()
+        let removal = system.removals[0]
+        precondition(host.installer.status == .removing && !removal.replace())
+        first.send(.approval)
+        first.send(.failure("late"))
+        precondition(host.installer.status == .removing && host.installer.diagnostics.isEmpty)
+        removal.send(.completed)
+        precondition(host.installer.status == .unknown && host.permissions.active[.cameraExtension] == nil)
+        host.installExtension()
+        let next = system.activations[1]
+        removal.send(.completed)
+        first.send(.reboot)
+        precondition(host.installer.status == .installing)
+        precondition(next.replace())
+        let future = OSSystemExtensionRequest.Result(rawValue: 99)!
+        next.delegate!.request(next, didFinishWithResult: future)
+        next.send(.completed)
+        guard case .failed = host.installer.status else { preconditionFailure("Unrecognized completion") }
+        precondition(system.reopenArguments.isEmpty && !host.permissions.isPending(.cameraExtension))
+        print("macOS adapter passed: properties, approval, replacement, removal, failure and completion identity")
+    }
+
     private static func replacement() async {
         let system = FakeSystem()
         let host = system.host()
@@ -195,8 +216,9 @@ enum HostLaunchTests {
         let operation = system.activations[0]
         precondition(operation.replace())
         operation.send(.approval)
+        precondition(host.installer.status == .needsApproval)
         delegate.applicationDidBecomeActive(notification)
-        system.lookups.last!.send(.properties(enabled: [("1", "1")], pending: true))
+        system.lookups.last!.send(pending)
         host.pollFeeder()
         precondition(host.installer.status == .needsApproval && system.activations.count == 1)
         precondition(!system.events.contains("connect"))
@@ -216,7 +238,6 @@ enum HostLaunchTests {
     }
 
     private static func recheckDuringDrain() async {
-        let pending = ExtensionInstaller.Event.properties(enabled: [("1", "1")], pending: true)
         for event in [missing, pending, current, .failure("lookup failed")] {
             let system = FakeSystem()
             let host = system.host()
@@ -304,6 +325,7 @@ enum HostLaunchTests {
         system.lookups.last!.send(current) // missing activation completion
         activation.send(.completed)
         activation.send(.failure("stale"))
+        precondition(host.installer.diagnostics.isEmpty)
         precondition(system.reopenArguments.count == 1 && host.installer.status == .reopenRequired)
 
         let panel = FakeSystem()
@@ -352,7 +374,7 @@ enum HostLaunchTests {
             precondition(system.reopenArguments.isEmpty)
         }
 
-        for result in [ExtensionInstaller.Event.reboot, .failure("test"), .completed] {
+        for result in [Reply.reboot, .failure("test"), .completed] {
             let system = FakeSystem()
             let host = system.host()
             await host.startAtLaunch()?.value
@@ -366,7 +388,9 @@ enum HostLaunchTests {
             host.pollFeeder()
             switch result {
             case .reboot: precondition(host.installer.status == .restartRequired && !system.events.contains("connect"))
-            case .failure: precondition(host.installer.status == .failed("test"))
+            case .failure:
+                precondition(host.installer.status == .failed("test"))
+                precondition(host.installer.diagnostics == ["error 9: validationFailed", "synthetic"])
             default: precondition(host.installer.status == .reopenRequired && !system.events.contains("connect"))
             }
         }
